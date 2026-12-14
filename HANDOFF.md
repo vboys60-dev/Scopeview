@@ -325,7 +325,7 @@
 
 ## 接手點（2026-12-14）：MSOS804A 上機、Gated FFT、de-embedding、UI-mark
 
-**現況**：Gated FFT（`6c035bd`）與 de-embedding 1a（`865170e`）、UI-mark P1＋P2（`d20a489`）已完成並併入 main；de-embedding 1b 與 UI-mark P3／P4 只有文件，使用者說「開工」才動。
+**現況**：Gated FFT（`6c035bd`）與 de-embedding 1a（`865170e`）、UI-mark P1＋P2（`d20a489`）、de-embedding 1b（`966395c`）已完成並併入 main；UI-mark P3／P4 只有文件，使用者說「開工」才動。
 
 **已完成（`0d1ba88`）**
 - MSOS804A（S 系列，韌體 06.74，`USB0::0x2A8D::0x904B::MY55510190::INSTR`）上機：連線、截圖、CH1–4 擷取、app 內擷取後進離線分析皆可。上文「S 系列未上機」「無 remote」已過時。
@@ -335,12 +335,12 @@
 **待開工（開工前先在 `RULES.md` 登記授權；Codex 寫、Claude 驗）**
 | 功能 | 依據 | 定案重點 |
 |---|---|---|
-| de-embedding 1b（接畫面） | `docs/de-embedding功能文件_20261214.md` | 要改介面契約，需使用者另行核可 |
 | UI-mark P3／P4 | `docs/UI-mark進化_20261214.md`（第 9 節為準） | P4 暫緩；未授權改程式 |
 
-**已完成的三項（前兩項未用實際 app 視窗手動操作）**
+**已完成的四項（Gated FFT、de-embedding 未用實際 app 視窗手動操作）**
 - Gated FFT：閘內 RBW＝`enbw`、Auto 整段 FFT、疊圖只存目前視窗。瀏覽器與 e2e 自檢通過。
-- de-embedding 1a：`analysis/{touchstone,deembed,deembed_check}.py`，**沒有畫面**。`python -m scope_tool.analysis.deembed_check` 實機 NRMSE 0.027（門檻 0.03 暫定）；轉移函數是由前後波形估的，不代表示波器物理模型。未用真正的 `.s2p` 測過；不支援檔尾雜訊參數段。
+- de-embedding 1a：`analysis/{touchstone,deembed,deembed_check}.py`，`python -m scope_tool.analysis.deembed_check` 實機 NRMSE 0.027（門檻 0.03 暫定）；轉移函數是由前後波形估的，不代表示波器物理模型。未用真正的 `.s2p` 測過；不支援檔尾雜訊參數段。
+- de-embedding 1b：「分析 ▾ → De-embed…」產生 F 通道；契約仍為 version 2，只追加 `deembed`（回傳 `DeembedResult`，觸限頻帶在畫面提示）。Node、e2e、`browser_check` 通過。**未測**：真正的 `.s2p`、pywebview 原生選檔（檔案類型可能要切「所有檔案」）。
 - UI-mark P1＋P2：標記框（引線＋註記＋讀值），依檔案路徑存本機（固定埠 18765；macOS 實際存在 `~/Library/WebKit/python3`，pywebview cocoa 忽略 `storage_path`，`~/.scope_tool_webview` 僅他平台；固定埠不可用時退回隨機埠並提示不保留）。Node、`browser_check`、e2e 通過；`agy` Opus 覆審的三點已修。macOS 手動測通過：放獨立標記後關 app 再開同檔，標記與註記都在、無提示。已知限制：固定埠提示橫幅不可關、可能蓋住上方列；Windows 未測。
 
 **實測資料**（`H5參考波形/`，不追蹤、不 commit）
