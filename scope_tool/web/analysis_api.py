@@ -8,6 +8,7 @@ export_measurements 只認「最新已完成」的快照。
 """
 from __future__ import annotations
 
+import logging
 import threading
 from pathlib import Path
 
@@ -15,6 +16,7 @@ import numpy as np
 
 from scope_tool.analysis import marker as markermod
 from scope_tool.analysis import mathfn
+from scope_tool.analysis.deembed import deembed as derive_deembed
 from scope_tool.contracts import ScopeError, Waveform
 from scope_tool.storage.reader import read_file_info, read_waveform_file
 from scope_tool.web import decimate
@@ -168,6 +170,33 @@ class Analysis(SlotMixin, DecodeMixin, FftMixin, ExportMixin, MeasureMixin):
                 return _clean(self._info(w, self._units, gen))
 
         return work()
+
+    def deembed(self, a: str, path: str, mode: str, bw: float | None,
+                remove_delay: bool, max_boost_db: float | None) -> dict:
+        """匹配 S21 產生 F 通道；觸限頻帶以既有後端 log 告知使用者。"""
+        validate_params("deembed", dict(a=a, path=path, mode=mode, bw=bw,
+                                       remove_delay=remove_delay, max_boost_db=max_boost_db))
+        gen, waves, units = self._need()
+        wa = self._wf(waves, a)
+        opts = {"remove_delay": remove_delay, "max_boost_db": max_boost_db}
+        if bw is not None:  # null＝省略，保留核心依模式選擇的預設值
+            opts["bw"] = bw
+        v, detail = derive_deembed(wa.time, wa.voltage, Path(path).expanduser(), mode, **opts)
+        with self._lock:
+            self._alive(gen)
+            names = {w.channel for w in self._waves}
+            while f"F{self._next_f}" in names:
+                self._next_f += 1
+            name = f"F{self._next_f}"
+            self._next_f += 1
+            w = Waveform(name, wa.time, v)
+            self._waves.append(w)
+            self._units[name] = units[a]
+            if detail["limited_bands_hz"]:
+                bands = "、".join(f"{lo:.9g}–{hi:.9g} Hz" for lo, hi in detail["limited_bands_hz"])
+                logging.getLogger("scope_tool.web").warning(
+                    "%s 提升觸及 %s dB 上限；頻帶：%s", name, max_boost_db, bands)
+            return _clean({**self._info(w, self._units, gen), "limited_bands_hz": detail["limited_bands_hz"]})
 
     def close_waveform(self) -> None:
         """釋放全部波形、金字塔、頻譜與量測快照；gen 加 1，舊結果之後回 STALE。"""

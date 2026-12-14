@@ -16,6 +16,7 @@ _ENUMS = {"fft": {"window": list(_CAT.get("fft_windows", {})), "unit": _CAT.get(
                   "peak_sort": _CAT.get("peak_sorts", [])},
           "measure": {"threshold": list(_CAT.get("thresholds", {}))},
           "math": {"op": _OPS},
+          "deembed": {"mode": ["deembed", "embed"]},
           "marker_eval": {"mode": _CAT.get("marker_modes", [])}}  # Track RF 不在清單內 → BAD_REQUEST
 
 
@@ -88,3 +89,9 @@ def validate_params(method: str, kwargs: dict) -> None:
         allowed = _ENUMS.get(method, {}).get(p["name"])
         if allowed and v not in allowed:
             raise BadRequest(f"參數 {p['name']} 不是合法選項：{v}")
+
+    if method == "deembed":
+        if kwargs["bw"] is not None and kwargs["bw"] <= 0:
+            raise BadRequest("帶寬必須是正的有限值或 null")
+        if kwargs["max_boost_db"] is not None and kwargs["max_boost_db"] < 0:
+            raise BadRequest("提升上限須為非負有限 dB 或 null")

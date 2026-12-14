@@ -5,6 +5,7 @@ import { CATALOG } from "./mock_catalog.js";
 import { encodeWave, envelope, span, nearest, makeFile, makeSpectrum, peakBins } from "./mock_dsp.js";
 import { singleResult } from "./mock_measure.js";
 import { isDual, dualResult } from "./mock_measure2.js";
+import { mockDeembed } from "./mock_deembed.js";
 import { makeDecode } from "./mock_decode.js";
 export { CATALOG, encodeWave };
 
@@ -15,7 +16,7 @@ const KEYS = {
   connect: "resource series_override", connect_fake: "", disconnect: "", capture_info: "",
   screenshot: "directory name image_format inverted area", capture: "directory name channels points retrigger",
   add_waveform: "path slot channels", remove_slot: "slot", open_waveform: "path", close_waveform: "", cursor_readout: "t1 t2 dx", marker_eval: "mode channel x1 x2 y1 y2 screen_width measurements",
-  measure: "entries range dx threshold", math: "op a b param", remove_channel: "name",
+  measure: "entries range dx threshold", math: "op a b param", deembed: "a path mode bw remove_delay max_boost_db", remove_channel: "name",
   fft: "source range dx window unit r_ohm peak_count peak_level peak_sort rbw vbw phase_ref unwrap", fft_track_rf: "spectrum_id x direction level",
   export_csv: "range max_points directory", export_measurements: "rows gen revision directory", export_report: "html directory", wait_events: "since timeout",
 };
@@ -199,6 +200,11 @@ export function createMock(opts = {}) {
         return info(name);
       });
     },
+    deembed: p => { const started = gen; return job("deembed", () => {
+      if (gen !== started) throw err("STALE", "開檔世代已變更"); needFile();
+      const wave = mockDeembed(p, chan(p.a), bad, fail); let name; do { name = `F${++fnum}`; } while (data[name]);
+      data[name] = wave; return { ...info(name), limited_bands_hz: [] };
+    }); },
     close_waveform: () => { data = {}; slots = {}; decoded = null; gen++; spec = last = null; return null; },
     remove_channel: ({ name }) => { if (!data[name]?.derived) fail("只能刪除衍生通道"); delete data[name]; return null; },
     fft: (p) => {
