@@ -98,6 +98,8 @@ class InfiniiumDriver(SCPIDriver):
             with self._timeout(60000):
                 cmd_save = f':DISK:SAVE:WAVeform ALL,"{remote_path}",H5INt,ON'
                 self._write(cmd_save)
+                # 存檔被拒（例如 MSOS804A 回 -221）時沒有檔案，要在取檔前報出原因
+                self._check_error()
 
                 cmd_get = f':DISK:GETFILE? "{remote_path}"'
                 file_data = self._query_binary(cmd_get, "B")
@@ -106,6 +108,8 @@ class InfiniiumDriver(SCPIDriver):
             cmd_del = f':DISK:DELete "{remote_path}"'
             try:
                 self._write(cmd_del)
+                if file_bytes is None:
+                    self._write("*CLS")  # 失敗時清掉錯誤佇列（含刪不到檔的 -256）
             except Exception:
                 pass
 
@@ -298,5 +302,23 @@ if __name__ == "__main__":
         pass
     # 驗收 6：路徑字串含單個反斜線，未被跳脫。
     assert "\\" in disk_cmds[0], f"路徑字串應含單個反斜線：{disk_cmds[0]}"
+
+    # 驗收 7：存檔被拒要報出儀器錯誤、不取檔，並清掉錯誤佇列。
+    class _SaveRejectedResource(_StubResource):
+        def query(self, cmd: str) -> str:
+            if cmd == ":SYSTem:ERRor?" and any(":DISK:SAVE" in c for c in self.commands):
+                self.commands.append(cmd)
+                return '-221,"Settings conflict"'
+            return super().query(cmd)
+
+    res4 = _SaveRejectedResource()
+    try:
+        InfiniiumDriver(res4, "TEST-S").capture(["CHAN1"], 3, False)
+    except ScopeError as exc:
+        assert "-221" in str(exc)
+    else:
+        raise AssertionError("存檔被拒應拋 ScopeError")
+    assert not any(":DISK:GETFILE?" in c for c in res4.commands)
+    assert any(":DISK:DELete" in c for c in res4.commands) and "*CLS" in res4.commands
 
     print("\ninfiniium self-check OK")

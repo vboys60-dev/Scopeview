@@ -42,4 +42,18 @@ assert.equal(e.code, "BUSY"); assert.match(busyText(e), /忙碌/);
   await assert.rejects(retryBusy(async () => { m++; throw Object.assign(new Error("x"), { code: "SCOPE_ERROR" }); }, { delayMs: 1 }));
   assert.equal(m, 1);
 }
+// 截圖預設計時器：瀏覽器的 setInterval 不准以其他物件當 this（Node 不檢查，這裡模擬）
+{
+  const { createShot } = await import("./tab_screenshot.js");
+  const real = [globalThis.setInterval, globalThis.clearInterval];
+  const strict = (fn) => function (...a) { if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation"); return fn(...a); };
+  [globalThis.setInterval, globalThis.clearInterval] = real.map(strict);
+  try {
+    const bridge = { call: async () => {}, job: async () => ({ path: "/x/a.png", preview: 1 }), screenshotUrl: () => "" };
+    const shot = createShot({ bridge, ui: {}, view: { render() {}, setPreview() {} }, config: { screenshot_dir: "/x" } });
+    shot.setConnected(true);
+    await shot.start();
+    assert.equal(shot.state.text, "已存檔：/x/a.png"); assert.equal(shot.state.running, false);
+  } finally { [globalThis.setInterval, globalThis.clearInterval] = real; }
+}
 console.log("l3 self-check OK");

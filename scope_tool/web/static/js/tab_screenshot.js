@@ -4,7 +4,7 @@ const BUSY_MSG = "儀器忙碌中，請等目前操作完成";
 export const elapsedText = (sec) => `擷取中… 已 ${sec} 秒`;
 
 /** 截圖邏輯。view＝{ render(s), setPreview(url) }；timer 可注入（測試用）。 */
-export function createShot({ bridge, ui, view, config = {}, timer = { set: setInterval, clear: clearInterval } }) {
+export function createShot({ bridge, ui, view, config = {}, timer = { set: (f, ms) => setInterval(f, ms), clear: (t) => clearInterval(t) } }) {
   const s = {
     dir: config.screenshot_dir ?? "", name: config.screenshot_name || "scope", fmt: config.image_format || "PNG",
     inverted: !!config.inverted, area: config.area || "full",
