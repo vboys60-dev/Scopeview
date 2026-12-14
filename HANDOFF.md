@@ -325,7 +325,7 @@
 
 ## 接手點（2026-12-14）：MSOS804A 上機、Gated FFT、de-embedding、UI-mark
 
-**現況**：Gated FFT 已完成並併入 main（`6c035bd`）；de-embedding 與 UI-mark 只有文件與決定，使用者說「開工」才動。
+**現況**：Gated FFT（`6c035bd`）與 de-embedding 1a（`865170e`）已完成並併入 main；de-embedding 1b 與 UI-mark 只有文件與決定，使用者說「開工」才動。
 
 **已完成（`0d1ba88`）**
 - MSOS804A（S 系列，韌體 06.74，`USB0::0x2A8D::0x904B::MY55510190::INSTR`）上機：連線、截圖、CH1–4 擷取、app 內擷取後進離線分析皆可。上文「S 系列未上機」「無 remote」已過時。
@@ -335,8 +335,12 @@
 **待開工（開工前先在 `RULES.md` 登記授權；Codex 寫、Claude 驗）**
 | 功能 | 依據 | 定案重點 |
 |---|---|---|
-| de-embedding 1a | `docs/de-embedding實作計畫_20261214.md`、`docs/de-embedding功能文件_20261214.md` | 授權 `analysis/` 新增 `touchstone.py`、`deembed.py`；增益上限 20 dB；沿用 Bessel；1b 待 1a 驗收後決定 |
-| UI-mark | `docs/UI-mark進化_20261214.md` | 存 localStorage；P1 簡單框；P4 待 P1 後評估；**未授權改程式** |
+| de-embedding 1b（接畫面） | `docs/de-embedding功能文件_20261214.md` | 要改介面契約，需使用者另行核可 |
+| UI-mark P1＋P2 | `docs/UI-mark進化_20261214.md`（第 9 節為準） | 簡單框＋存本機；要先改 `web/app.py`（固定埠、`private_mode=False`），否則重開即遺失；P4 暫緩；**未授權改程式** |
+
+**已完成的兩項（未用實際 app 視窗手動操作）**
+- Gated FFT：閘內 RBW＝`enbw`、Auto 整段 FFT、疊圖只存目前視窗。瀏覽器與 e2e 自檢通過。
+- de-embedding 1a：`analysis/{touchstone,deembed,deembed_check}.py`，**沒有畫面**。`python -m scope_tool.analysis.deembed_check` 實機 NRMSE 0.027（門檻 0.03 暫定）；轉移函數是由前後波形估的，不代表示波器物理模型。未用真正的 `.s2p` 測過；不支援檔尾雜訊參數段。
 
 **實測資料**（`H5參考波形/`，不追蹤、不 commit）
 - `gatedfft_m1.h5`：單一閘（游標區間）0～21.6 µs 五個峰與示波器差 ≤0.004 dB。
