@@ -323,19 +323,28 @@
 - 真機／Win10／WKWebView 未驗；Qt 延後。
 - **GitHub 封裝（2026-11-14）**：`.github/workflows/build.yml`（windows-latest／macos-latest，PyInstaller；手動觸發或推 `v*` tag 會附到 Release）；`packaging/scope_tool_web.spec` 已跨平台（darwin 加 BUNDLE）。首次手動觸發兩平台建置皆成功（run 43567440726）。**未實機驗證**：Windows 需 WebView2 Runtime；macOS app 僅 ad-hoc 簽章、未公證，首次開啟需右鍵→打開（或 `xattr -cr`）；執行檔能否啟動、連儀器皆待實測。
 
-## 接手點（2026-12-14）：MSOS804A 上機、Gated FFT
+## 接手點（2026-12-14）：MSOS804A 上機、Gated FFT、de-embedding、UI-mark
 
-**已完成（`0d1ba88`，已 push origin/main）**
+**現況**：`main`＝`origin/main`（`9f4fba8`）。三個新功能只有文件與決定，**程式一行未改**；使用者說「開工」才動。
+
+**已完成（`0d1ba88`）**
 - MSOS804A（S 系列，韌體 06.74，`USB0::0x2A8D::0x904B::MY55510190::INSTR`）上機：連線、截圖、CH1–4 擷取、app 內擷取後進離線分析皆可。上文「S 系列未上機」「無 remote」已過時。
 - 截圖卡在「擷取中… 已 0 秒」：`tab_screenshot.js` 以物件方法呼叫 `setInterval` → 瀏覽器 TypeError（Node 不報）；`l3_check.mjs` 已補案例。
 - `infiniium.py`：`:DISK:SAVE` 後查錯誤佇列，失敗送 `*CLS`。實機 STOP 時曾回 `-221`（原因推測為記憶體無有效擷取，未重現）。
 
-**Gated FFT（未授權、未動程式）**
-- 計畫與實測資料：`docs/GatedFFT實作計畫_20261214.md`（**尚未 commit**）；波形 `H5參考波形/gatedfft_m1.h5`（不追蹤）。
-- 單一閘＝FFT「游標區間」，現在就能做；0～21.6 µs 的五個峰與示波器差 ≤0.004 dB。
-- 第一步：`analysis/fft.py` 的 `rbw` 改用原始點數（＝現有 `enbw`，69.44 kHz；目前顯示 57.22 kHz）、游標區間 Auto RBW 改整段、疊圖標籤加閘與 RBW、疊圖快照另抓目前視窗。
-- **等使用者決定**：是否授權改凍結檔 `fft.py`（Qt 顯示值一起變）；Auto 是否改整段；疊圖夠不夠或要兩閘即時。
+**待開工（開工前先在 `RULES.md` 登記授權；Codex 寫、Claude 驗）**
+| 功能 | 依據 | 定案重點 |
+|---|---|---|
+| Gated FFT | `docs/GatedFFT實作計畫_20261214.md` | 僅 Web；不解凍 `fft.py`；閘內 Auto RBW 送 `null`；疊圖快照目前視窗、標籤帶 RBW。約 150～250 行 |
+| de-embedding 1a | `docs/de-embedding實作計畫_20261214.md`、`docs/de-embedding功能文件_20261214.md` | 授權 `analysis/` 新增 `touchstone.py`、`deembed.py`；增益上限 20 dB；沿用 Bessel；1b 待 1a 驗收後決定 |
+| UI-mark | `docs/UI-mark進化_20261214.md` | 存 localStorage；P1 簡單框；P4 待 P1 後評估；**未授權改程式** |
+
+**實測資料**（`H5參考波形/`，不追蹤、不 commit）
+- `gatedfft_m1.h5`：單一閘（游標區間）0～21.6 µs 五個峰與示波器差 ≤0.004 dB。
+- `deembed_before_m2.h5`／`deembed_after_m1.h5`／`deembed_setup.set`：示波器 de-embedding 前後波形。示波器的 S2P／transfer function 檔沒取得。
 
 **實機注意**
-- 對 MSOS804A 送不支援的查詢（`:FUNCtion:GATing?`）逾時後做 VISA `clear()`，之後 USB 開啟一直 `VI_ERROR_SYSTEM_ERROR`，重插線、bus reset 無效（因果為推測）。預期要重開 Infiniium 或整機，尚未確認恢復。先查手冊再送查詢。
-- 使用者設定檔 `~/.scope_tool.json` 的 `screenshot_name` 曾是 `selfcheck`、目錄為暫存路徑，疑似某自檢寫進真實設定，未追查。
+- 送不支援的查詢（`:FUNCtion:GATing?`）逾時後做 VISA `clear()`，USB 一度開不起來（`VI_ERROR_SYSTEM_ERROR`）；之後恢復可用（因果未確認）。先查手冊再送查詢。
+- `~/.scope_tool.json` 的 `screenshot_name` 曾是 `selfcheck`、目錄為暫存路徑，疑似某自檢寫進真實設定，未追查。
+
+**工作區**：`HD5擷取歷史/{AB,BC,CA}.h5` 顯示已刪除、`H5參考波形/` 有未追蹤檔，皆刻意不處理；勿用 `git add -A`。
