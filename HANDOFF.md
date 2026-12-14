@@ -351,4 +351,8 @@
 - 送不支援的查詢（`:FUNCtion:GATing?`）逾時後做 VISA `clear()`，USB 一度開不起來（`VI_ERROR_SYSTEM_ERROR`）；之後恢復可用（因果未確認）。先查手冊再送查詢。
 - `~/.scope_tool.json` 的 `screenshot_name` 曾是 `selfcheck`、目錄為暫存路徑，疑似某自檢寫進真實設定，未追查。
 
+**真視窗手測（2026-12-14，使用者驗證完畢）**：⋮ 選單與三個下拉選單、拖放手感、F2 改名與中文輸入法、De-embed 選檔視窗。上文各段同項的「待人工」以此為準；真正的 `.s2p`、Windows 仍未測。
+
+**demo 檔解碼比對（2026-12-14，未 commit）**：結果見 `docs/驗證.md`；eSPI short read 回應資料、I3C SDA／SCL 邊沿順序已修。未解：CAN Overload frame、I3C HDR-DDR／ENTHDR1／2／ENEC、LIN 無解碼器。
+
 **工作區**：`HD5擷取歷史/{AB,BC,CA}.h5` 顯示已刪除、`H5參考波形/` 有未追蹤檔，皆刻意不處理；勿用 `git add -A`。

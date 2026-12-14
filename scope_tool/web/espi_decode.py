@@ -141,7 +141,7 @@ def run(edges: dict[str, Edges], *, t1: float | None = None, max_frames: int = 1
                             reason(f, 'incomplete', 'warn')
                         else:
                             response = [resp]
-                            ndata = 4 if op == 0x21 and resp & 15 == 8 else 0
+                            ndata = 0 if resp & 15 != 8 else 4 if op == 0x21 else (1, 2, 0, 4)[op & 3] if 0x40 <= op <= 0x4f and not op & 4 else 0
                             for kind in ['data']*ndata + ['status', 'status', 'crc']:
                                 x = take(kind, 8, v1)
                                 if x is None:

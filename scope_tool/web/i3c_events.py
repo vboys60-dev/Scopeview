@@ -5,13 +5,23 @@ from collections.abc import Iterator
 import numpy as np
 from scope_tool.web.logic import Edges
 
+# SDA 早於 SCL 下降緣在此之內視為同時、排在下降之後（tCAS≥38.4 ns）。
+# ponytail: 取樣間隔 >2 ns 時同一區間內先後仍是猜測，需要時改 max(2ns, 2×dt) 由 prepare 傳入。
+SKEW = 2e-9
+
 
 def events(scl: Edges, sda: Edges, end: float) -> Iterator[tuple]:
     """產生 bit／start／stop／low／gap／pattern／ambiguous 事件。"""
     times = np.r_[scl.time, sda.time]
     lines = np.r_[np.zeros(len(scl.time), dtype=np.int8), np.ones(len(sda.time), dtype=np.int8)]
     vals, sync = np.r_[scl.value, sda.value], np.r_[scl.resync, sda.resync]
-    order = np.argsort(times, kind='stable')
+    key = times.copy()
+    fall = scl.time[(scl.value == 0) & ~scl.resync]
+    j = np.searchsorted(fall, sda.time)
+    nxt = fall[np.minimum(j, len(fall) - 1)] if len(fall) else sda.time
+    early = (j < len(fall)) & (nxt - sda.time <= SKEW)
+    key[len(scl.time):][early] = nxt[early]
+    order = np.argsort(key, kind='stable')
     order = order[times[order] <= end]
     times, lines, vals, sync = times[order], lines[order], vals[order], sync[order]
     c = d = -1
@@ -76,4 +86,8 @@ if __name__ == '__main__':
               np.array([True, False, False]), [], 1, 0, False)
     a = list(events(e, e, 3.))
     assert any(x[0] == 'ambiguous' for x in a)
+    def ed(t, v): return Edges(np.array(t), np.array(v, dtype=np.int8), np.array([True]+[False]*(len(t)-1)), [], 1, 0, False)
+    scl = ed([0,100e-9,200e-9],[1,0,1])
+    assert list(events(scl, ed([0,50e-9,99.94e-9],[1,0,1]), 3e-7)) == [('start',50e-9),('low',100e-9),('activity',99.94e-9),('bit',200e-9,1)]
+    assert [x[0] for x in events(scl, ed([0,50e-9,97e-9],[1,0,1]), 3e-7)] == ['start','stop','low','bit']
     print('web.i3c_events self-check OK')

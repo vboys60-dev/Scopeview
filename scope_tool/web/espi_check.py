@@ -17,7 +17,8 @@ def check(module: types.ModuleType = dec) -> None:
     cases = [([0x25], [8,15,3], 0), ([0x21,0,4], [8,1,2,3,4,15,3], 0),
              ([0x22,0,4,1,2,3,4], [8,15,3], 0), ([4,0,2,0x55], [8,15,3], 0),
              ([4,3,1,2,3,4,5,6,7,8], [8,15,3], 0), ([0x25], [8,15,3], 2),
-             ([0x25], [1,15,3], 0), ([0x25], [0xff], 0)]
+             ([0x25], [1,15,3], 0), ([0x25], [0xff], 0),
+             ([0x4b,0,0,0x10,0], [8,1,2,3,4,15,3], 0), ([0x40,3,0xfd], [1,15,3], 0)]
     for cmd, response, waits in cases:
         b = bus(cmd, response, waits)
         r = module.run(edges(b), t1=b['end'])
@@ -31,6 +32,9 @@ def check(module: types.ModuleType = dec) -> None:
             assert [x['value'] for x in f['fields'] if x['kind'] == 'status'] == [15,3]
         assert np.all(np.diff(r['bits_t']) > 0)
         assert all(f['t0'] <= x['t0'] <= x['t1'] <= f['t1'] for x in f['fields'])
+    b = bus([0x40, 3, 0xfd], [8, 0, 15, 3], 1)
+    f = module.run(edges(b), t1=b['end'])['frames'][0]
+    assert [(x['kind'], x['value']) for x in f['fields'][-5:]] == [('resp', 8), ('data', 0), ('status', 15), ('status', 3), ('crc', 0x7a)]
     b = bus([0x25], [8,15,3])
     combined = dict(b, trans=b['trans'] + [(t+b['end']+3e-6, k, v) for t,k,v in b['trans']], end=2*b['end']+3e-6)
     e = edges(combined)
