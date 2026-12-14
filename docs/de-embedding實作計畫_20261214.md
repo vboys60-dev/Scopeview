@@ -65,4 +65,4 @@
 - 目前沒有使用者的實際 `.s2p`，格式相容性只由合成檔驗證。
 
 ## 分工
-依 `HANDOFF.md` 慣例：Codex（`gpt-6.1-terra`，medium）寫，Claude 驗收。
+依 `HANDOFF.md` 慣例：Codex（`gpt-6.1-sol`，medium）寫，Claude 驗收。

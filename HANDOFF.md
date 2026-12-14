@@ -89,7 +89,7 @@
 ## 工作流程
 
 - **GUI 測試由使用者主導**：使用者逐步手測，Claude 只記錄編號、不改程式，直到使用者說「沒有其他問題」才規劃→實作→審查→重開。
-- 寫程式交 Codex，Opus 審。Codex：`codex exec -s workspace-write -C "$PWD" "<prompt>" < /dev/null > log 2>&1`（**一定要 `< /dev/null`**；背景啟動器的「completed」不等於 Codex 完成，log 結尾自加 `finished` 再輪詢）。Codex 完成後 lead 直接驗證（Node 自檢→e2e_check→browser_check，不先問使用者）；模型一律 `-m gpt-6.1-terra -c model_reasoning_effort=medium`。Codex 沙箱連不到 VISA，實機由 Claude 執行。
+- 寫程式交 Codex，Opus 審。Codex：`codex exec -s workspace-write -C "$PWD" "<prompt>" < /dev/null > log 2>&1`（**一定要 `< /dev/null`**；背景啟動器的「completed」不等於 Codex 完成，log 結尾自加 `finished` 再輪詢）。Codex 完成後 lead 直接驗證（Node 自檢→e2e_check→browser_check，不先問使用者）；模型一律 `-m gpt-6.1-sol -c model_reasoning_effort=medium`。Codex 沙箱連不到 VISA，實機由 Claude 執行。
 - 繁體中文，直白。沒真機的路徑要說清楚只有紙上驗證。
 - commit 結尾加 `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` 與 `Claude-Session: https://claude.ai/code/session_01LCEf8TNV5bGKHN1gF9oWqG`。**使用者明說才 commit。**
 - 「照舊流程」：Opus 子代理寫計畫（docs/，唯讀）→ Codex 審 → Codex 在 worktree 逐階段實作 → lead 驗證（沙箱外跑 e2e_check／browser_check）。UI 功能實作前先給使用者看預覽，說可以才開工。
@@ -325,7 +325,7 @@
 
 ## 接手點（2026-12-14）：MSOS804A 上機、Gated FFT、de-embedding、UI-mark
 
-**現況**：`main`＝`origin/main`（`9f4fba8`）。三個新功能只有文件與決定，**程式一行未改**；使用者說「開工」才動。
+**現況**：Gated FFT 已完成並併入 main（`6c035bd`）；de-embedding 與 UI-mark 只有文件與決定，使用者說「開工」才動。
 
 **已完成（`0d1ba88`）**
 - MSOS804A（S 系列，韌體 06.74，`USB0::0x2A8D::0x904B::MY55510190::INSTR`）上機：連線、截圖、CH1–4 擷取、app 內擷取後進離線分析皆可。上文「S 系列未上機」「無 remote」已過時。
@@ -335,7 +335,6 @@
 **待開工（開工前先在 `RULES.md` 登記授權；Codex 寫、Claude 驗）**
 | 功能 | 依據 | 定案重點 |
 |---|---|---|
-| Gated FFT | `docs/GatedFFT實作計畫_20261214.md` | 僅 Web；不解凍 `fft.py`；閘內 Auto RBW 送 `null`；疊圖快照目前視窗、標籤帶 RBW。約 150～250 行 |
 | de-embedding 1a | `docs/de-embedding實作計畫_20261214.md`、`docs/de-embedding功能文件_20261214.md` | 授權 `analysis/` 新增 `touchstone.py`、`deembed.py`；增益上限 20 dB；沿用 Bessel；1b 待 1a 驗收後決定 |
 | UI-mark | `docs/UI-mark進化_20261214.md` | 存 localStorage；P1 簡單框；P4 待 P1 後評估；**未授權改程式** |
 
