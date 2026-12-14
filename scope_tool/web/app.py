@@ -11,9 +11,11 @@ import os
 os.environ["QT_API"] = "pyside6"  # 防 pywebview 退到 qt 時三套 Qt 綁定相撞（RULES 第 3 條）
 
 import argparse
+import socket
 import sys
 import time
 import webbrowser
+from pathlib import Path
 
 from scope_tool.web.api import Api
 from scope_tool.web.jobs import Jobs
@@ -28,6 +30,28 @@ def _analysis():
         return None  # 分析頁的呼叫會得到「分析服務尚未安裝」
 
 
+FIXED_PORT = 18765
+
+
+def _listening(port: int) -> bool:
+    # Windows 的 SO_REUSEADDR 允許重複 bind、不報占用，所以先試連。
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def _server(api: Api, analysis: object, jobs: Jobs) -> Server:
+    if not _listening(FIXED_PORT):
+        try:
+            return Server(api, analysis, jobs, port=FIXED_PORT)
+        except OSError:  # 占用，或 Windows 保留埠（WSAEACCES）
+            pass
+    print("固定埠無法使用，本次標記不會保留", file=sys.stderr)
+    srv = Server(api, analysis, jobs, port=0)
+    srv.url += "&marks_ephemeral=1"
+    return srv
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="示波器截圖工具（Web 版）")
     ap.add_argument("--browser", action="store_true", help="用預設瀏覽器開啟，不建立 pywebview 視窗")
@@ -35,7 +59,7 @@ def main(argv: list[str] | None = None) -> None:
 
     jobs = Jobs()
     api = Api(jobs)
-    srv = Server(api, _analysis(), jobs)
+    srv = _server(api, _analysis(), jobs)
     srv.start()
     try:
         if args.browser:
@@ -58,7 +82,9 @@ def main(argv: list[str] | None = None) -> None:
 
         window.events.closing += on_closing
         webview.settings["ALLOW_DOWNLOADS"] = True  # 截圖頁「另存」需要
-        webview.start()
+        storage = Path.home() / ".scope_tool_webview"
+        storage.mkdir(parents=True, exist_ok=True)
+        webview.start(private_mode=False, storage_path=str(storage))
     except KeyboardInterrupt:
         pass
     finally:

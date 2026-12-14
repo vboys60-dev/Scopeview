@@ -211,3 +211,6 @@ GitHub 封裝（2026-11-14，使用者「在 github 上封裝 windows 執行檔�
 
 ## de-embedding 1a 授權（2026-12-14，使用者「de-embedding 1a 開工」）
 依 `docs/de-embedding實作計畫_20261214.md`；Codex 實作、Claude 驗收；分支 `feat/deembed-1a`。在凍結目錄 `scope_tool/analysis/` 只新增 `touchstone.py`、`deembed.py`、`deembed_check.py`（numpy only、各 ≤300 行）；不改任何既有 `.py`，不接畫面、契約、Web、Qt。
+
+## UI-mark P1＋P2 授權（2026-12-14，使用者「UI-mark P1＋P2 開工」；僅 Web，Qt 延後）
+依 `docs/UI-mark進化_20261214.md`（第 9 節為準）；Codex 實作、Claude 驗收、agy Opus 唯讀覆審；分支 `feat/ui-mark`。可改：L5 `marker_layer.js`、`markers.js`、新檔 `marker_store.js`；L4 `mainplot.js`；L1a `web/app.py`（固定埠、`private_mode=False`、固定儲存目錄）；L8 `marker_check.mjs`、新檔 `marker_callout_check.mjs`／`marker_store_check.mjs`、`selfcheck_node.js`（僅 FILES）、新檔 `web/browser_marker_callout_checks.py`、`browser_marker_checks.py` 或 `browser_check.py`（僅原地接上新檢查）；`docs/驗證.md`。不動 `gestures.js`、契約、store 鍵與 command 以外的後端、`analysis/*`、`storage/*`、`ui/*`、`config.py`。非 vendor 檔 ≤300 行。

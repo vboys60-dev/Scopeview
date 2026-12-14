@@ -181,10 +181,10 @@ def main() -> None:
         step("P2a 框選範圍／Undo／20n／通道與游標不變", lambda: analysis_checks.p2a_view(c, prep, click, out))
         step("P3a 來源／Y 真值／摘要移除／禁用模式", lambda: analysis_checks.p3a_markers(c, prep))
         step("P3b 游標結果表／尺寸／TSV 複製", lambda: analysis_checks.p3b_markers(c, prep))
-        from scope_tool.web.browser_marker_checks import p3b2_zoom, dock_layout, marker_add_button, marker_rightclick
+        from scope_tool.web.browser_marker_checks import p3b2_zoom, dock_layout, marker_add_button, marker_rightclick; from scope_tool.web.browser_marker_callout_checks import marker_callouts
         step("P3b-2 垂直框選／一次 Undo／游標物理值", lambda: p3b2_zoom(c, prep))
         step("Marker 獨立點按鈕可連續新增", lambda: marker_add_button(c, prep))
-        step("Marker 主圖右鍵選單新增", lambda: marker_rightclick(c, prep))
+        step("Marker 主圖右鍵選單新增", lambda: marker_rightclick(c, prep)); step("UI-mark P1＋P2 外觀／本機保存", lambda: marker_callouts(c, prep, prof))
         step("P4 版面 C 右側欄／窄版退回底部", lambda: dock_layout(c, prep))
         step("P2b2 選取通道2／中心電位／左軸電壓與顏色", lambda: analysis_checks.p2b2_vertical(c, prep, click, out))
         step("通道全域收折／圖區高度／Zoom 位置", lambda: analysis_checks.channel_collapse(c))

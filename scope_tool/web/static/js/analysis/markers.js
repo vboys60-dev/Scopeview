@@ -1,3 +1,4 @@
+import { lastSerial, loadMarkers, saveMarkers } from './marker_store.js';
 // 時域 Marker 唯一寫入者；讀值只留暫存，不放進 markerTable，也不碰游標。
 const models = new WeakMap();
 const finite = Number.isFinite;
@@ -5,6 +6,7 @@ export function markerModel(ctx) {
   if (models.has(ctx.store)) return models.get(ctx.store);
   const { store, bridge, ui } = ctx;
   let serial = 1, token = 0, timer, gen = store.get().file?.gen;
+  let restoring = false, pendingRestore = !!store.get().file, path = store.get().file?.path;
   let readings = new Map(), selected = null, hovered = null, preview = null;
   const listeners = new Set();
   const notify = () => listeners.forEach(fn => fn());
@@ -101,19 +103,31 @@ export function markerModel(ctx) {
     },
   };
   const schedule = () => { token++; clearTimeout(timer); timer = setTimeout(() => model.refresh(), 40); };
-  store.on(['markerTable', 'channels', 'file'], (s, keys, origin) => {
+  const restore = () => {
+    const s = store.get();
+    if (!pendingRestore || s.opening || !s.channels.length || (s.file?.channels ?? []).some(c => !s.channels.some(ch => ch.name === c.name))) return false;
+    restoring = true;
+    const points = loadMarkers(s.file, s.channels, ui);
+    serial = lastSerial(s.file);
+    store.set({ markerTable: points });
+    pendingRestore = restoring = false; schedule(); notify(); return true;
+  };
+  store.on(['markerTable', 'channels', 'file', 'opening'], (s, keys, origin) => {
     const nextChannels = channelKey(s), nextPoints = pointKey(s);
     const channelsChanged = nextChannels !== channelsKey, pointsChanged = nextPoints !== pointsKey;
     channelsKey = nextChannels; pointsKey = nextPoints;
-    if (keys.includes('file') && s.file?.gen !== gen) {
-      gen = s.file?.gen; token++; clearTimeout(timer); readings.clear(); selected = hovered = preview = null; serial = 1;
-      store.set({ markerTable: [] }); notify(); return;
+    if (keys.includes('file') && (s.file?.gen !== gen || s.file?.path !== path)) {
+      gen = s.file?.gen; path = s.file?.path; pendingRestore = !!s.file; restoring = true; token++; clearTimeout(timer); readings.clear(); selected = hovered = preview = null; serial = 1;
+      store.set({ markerTable: [] }); restoring = false; restore(); notify(); return;
     }
+    if (restoring) return;
+    if (restore()) return;
+    if (!pendingRestore && keys.includes('markerTable')) saveMarkers(s.file, entries(), ui, undefined, s.channels);
     if (channelsChanged) readings.clear();
     if (origin !== 'snap' && (pointsChanged || keys.includes('channels') || keys.includes('file'))) schedule();
     notify();
   });
   for (const [name, fn] of [['add', model.add], ['move', model.move], ['remove', model.remove], ['note', model.note]]) store.onCommand(`marker.${name}`, fn);
   store.onCommand('marker.link', p => model.add({ ...p, link: true }));
-  models.set(store, model); return model;
+  models.set(store, model); restore(); return model;
 }

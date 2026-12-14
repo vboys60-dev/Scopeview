@@ -3,6 +3,7 @@ import { createMarkerMenu, markerMenuItems } from './marker_menu.js';
 import { markerModel } from './markers.js';
 import { linear, nearestDist } from './plotcore.js';
 import { rowOf } from './grids.js';
+import { fmt } from '../fmt.js';
 const inside = (r, x, y) => x >= r.l && x <= r.l + r.w && y >= r.t && y <= r.t + r.h;
 export function markerPoints(model, state, r) {
   const X = linear(state.view.t0, state.view.t1, r.l, r.l + r.w);
@@ -16,6 +17,24 @@ export function hitMarker(points, x, y) {
 export function nearestChannel(channels, cache, x, y, selected, r) {
   const hits = channels.filter(c => c.visible && (!r?.at || r.at(y).names.includes(c.name)) && cache.get(c.name)?.px).map(c => ({ name: c.name, d: nearestDist(cache.get(c.name).px, x, y, 8) })).filter(c => Number.isFinite(c.d)).sort((a, b) => a.d - b.d);
   return hits[0]?.name ?? selected;
+}
+/** 框以 CSS 像素配置；右上、左上、右下、左下，放不下才沿用短標籤。 */
+export function markerCallout(p, row, measure) {
+  const max = Math.min(220, row.w - 24, Math.max(p.x - row.l, row.l + row.w - p.x) - 14), h = 40, gap = 12, pad = 6;
+  const shorten = text => {
+    const chars = [...text];
+    while (chars.length && measure(chars.join('') + '…') > max - 2 * pad) chars.pop();
+    return measure(text) <= max - 2 * pad ? text : chars.join('') + '…';
+  };
+  if (max < 30 || row.h < h + gap) return null;
+  const lines = [shorten(p.note || p.id), shorten(fmt(p.value, p.channel.unit))];
+  const w = Math.max(...lines.map(measure)) + 2 * pad;
+  for (const above of [true, false]) for (const right of [true, false]) {
+    const x = right ? p.x + gap : p.x - gap - w, y = above ? p.y - gap - h : p.y + gap;
+    if (x >= row.l + 2 && x + w <= row.l + row.w - 2 && y >= row.t + 2 && y + h <= row.t + row.h - 2)
+      return { x, y, w, h, lines, endX: right ? x : x + w, endY: above ? y + h : y };
+  }
+  return null;
 }
 export function createMarkerLayer(canvas, ctx, geometry, cache, draw) {
   let drag = null; // 拖曳中的標記跟著滑鼠任意移動，放開才吸附到曲線取樣點
@@ -45,7 +64,13 @@ export function createMarkerLayer(canvas, ctx, geometry, cache, draw) {
         const active = model.selected === p.key || model.hovered === p.key;
         g.strokeStyle = p.channel.color; g.fillStyle = active ? '#fff' : p.channel.color; g.lineWidth = active ? 3 : 1;
         g.beginPath(); g.arc(p.x, p.y, active ? 6 : 4, 0, 2 * Math.PI); g.fill(); g.stroke();
-        g.fillText(`${p.id}${p.note ? ' ' + [...p.note].slice(0, 12).join('') : ''}`, p.x + 8, p.y - 5);
+        const box = markerCallout(p, rowOf(geometry(), p.channel.name), text => g.measureText(text).width);
+        if (box) {
+          g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(box.endX, box.endY); g.stroke();
+          g.fillStyle = '#18202b'; g.fillRect(box.x, box.y, box.w, box.h); g.strokeRect(box.x, box.y, box.w, box.h);
+          g.fillStyle = active ? '#fff' : p.channel.color;
+          box.lines.forEach((line, i) => g.fillText(line, box.x + 6, box.y + 17 + i * 17));
+        } else g.fillText(`${p.id}${p.note ? ' ' + [...p.note].slice(0, 12).join('') : ''}`, p.x + 8, p.y - 5);
       }
       g.restore();
     },

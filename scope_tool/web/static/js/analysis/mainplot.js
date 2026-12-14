@@ -52,6 +52,12 @@ export function decodeMarks(s, rect, X) {
 
 export function mount(el, ctx) {
   const { store, bridge, ui } = ctx;
+  if (new URLSearchParams(globalThis.location?.search).has('marks_ephemeral') && !document.querySelector('[data-marks-warning]')) {
+    const warning = document.createElement('div'); warning.dataset.marksWarning = ''; warning.setAttribute('role', 'status');
+    warning.textContent = '固定埠無法使用，本次標記不會保留';
+    warning.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:9999;background:#18202b;color:#fff;padding:8px 16px;border:1px solid #ffc857';
+    document.body.append(warning);
+  }
   const offGrids = bindGrids(store);
   let labelLayout = [], labelHover = null;
   const cache = new Map(); // name → {env, key, px}
@@ -178,7 +184,9 @@ export function mount(el, ctx) {
   const clearLabelHover = () => { const changed = labelHover !== null; labelHover = null; canvas.title = ""; if (changed) draw(); };
   canvas.onpointermove = e => {
     const b = canvas.getBoundingClientRect(), hit = hitLabel(labelLayout,e.clientX-b.left,e.clientY-b.top), next = hit?.name ?? hit?.title ?? null;
-    if (hit) canvas.title = hit.title;
+    const marker = markers.hit(e.clientX - b.left, e.clientY - b.top);
+    if (marker) canvas.title = marker.note;
+    else if (hit) canvas.title = hit.title;
     if (next !== labelHover) { labelHover = next; draw(); }
   };
   canvas.onpointerleave = clearLabelHover;
