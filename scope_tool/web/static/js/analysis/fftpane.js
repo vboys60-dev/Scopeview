@@ -2,6 +2,7 @@ import { createFftMarkerLayer } from './fft_marker_layer.js';
 import { fftManualModel } from './fft_manual.js';
 import { fftMarkerModel } from './fft_markers.js';
 import * as overlay from './fft_overlay.js';
+import { getFftState } from './fft_state.js';
 // FFT 頻譜窗格：顯示 store.fftResult（由 L5 以 fft job 寫入）；頻譜資料走 /fft 二進位。
 // 對數軸、峰值標記、RF 位置（store.rfPos）；RF 操作只發 rf.intent。FFT 參數控制列由 L5 掛在 .analysis__fftbar。
 import { linear, logmap, niceTicks, logTicks, tickLabel, envPixels, drawPixels, makeLatest, debounce, createCanvas, drawGrid, plotColors, wheelFactor } from "./plotcore.js";
@@ -80,6 +81,7 @@ export function mount(el, ctx) {
   const Fmap = () => { const w = win(); return (log() ? logmap : linear)(w.f0, w.f1, rect.l, rect.l + rect.w); };
   const Ymap = () => linear(yr[1], yr[0], rect.t, rect.t + rect.h);
 
+  const fftState = getFftState(ctx), overlayCtx = { ...ctx, fftRunner: fftState.runner };
   overlay.bind(ctx);
   const markers = fftMarkerModel(ctx), manual = fftManualModel(ctx);
   const baseline = createFftMarkerLayer(canvas, ctx, () => rect, Ymap, res, draw, Fmap);
@@ -90,7 +92,9 @@ export function mount(el, ctx) {
     const col = plotColors(), r = res();
     g.fillStyle = col.bg; g.fillRect(0, 0, w, h);
     if (!r) { g.fillStyle = col.text; g.font = "12px sans-serif"; g.fillText("尚無頻譜（開啟 FFT 後顯示）", rect.l + 8, rect.t + 18); return; }
-    const shown = overlay.visible(r.unit), envelopes = [env, ...shown.map(item => log() ? item.log : item.lin)].filter(Boolean);
+    const shown = overlay.visible(r.unit), fw0 = win();
+    const visibleEnv = e => { const indices = Array.from({ length: e.n }, (_, i) => i).filter(i => e.x[i] >= fw0.f0 && e.x[i] <= fw0.f1); return { n: indices.length, lo: indices.map(i => e.lo[i]), hi: indices.map(i => e.hi[i]) }; };
+    const envelopes = [env, ...shown.map(item => log() ? item.log : item.lin)].filter(Boolean).map(visibleEnv);
     if (envelopes.length) yr = yRange({ n: envelopes.reduce((n, e) => n + e.n, 0),
       lo: envelopes.flatMap(e => Array.from(e.lo)), hi: envelopes.flatMap(e => Array.from(e.hi)) });
     else yr = [0, 1];
@@ -148,7 +152,7 @@ export function mount(el, ctx) {
     const hidden = r ? overlay.list.length - overlay.visible(r.unit).length : 0;
     if (hidden) status.textContent += `｜${hidden} 條疊圖因單位不同或相位模式隱藏`;
     status.title = status.textContent;
-    el.querySelector('[data-pin]').disabled = !r;
+    el.querySelector('[data-pin]').disabled = !r || fftState.runner.dirty;
     el.querySelector('[data-clear-overlay]').disabled = !overlay.list.length;
     if ((r?.spectrum_id ?? null) !== resId) { resId = r?.spectrum_id ?? null; env = null; if (r) setView(store.get().fftView, 'program'); latest.cancel(); if (r) fetchNow(); }
     markerBtns();
@@ -160,8 +164,8 @@ export function mount(el, ctx) {
     draw();
   };
   const offManual = store.on(['fftMarker'], markerBtns);
-  const offOverlay = overlay.on(refreshAll);
-  el.querySelector('[data-pin]').addEventListener('click', () => overlay.pin(ctx).catch(e => ui.toast(`疊圖失敗：${e.message}`, 'error')));
+  const offOverlay = overlay.on(refreshAll), offFftState = fftState.subscribe(refreshAll);
+  el.querySelector('[data-pin]').addEventListener('click', () => overlay.pin(overlayCtx).catch(e => ui.toast(`疊圖失敗：${e.message}`, 'error')));
   el.querySelector('[data-clear-overlay]').addEventListener('click', overlay.clear);
   const offResult = store.on(["fftResult"], refreshAll);
   const offView = store.on(['fftView'], () => { env = null; latest.cancel(); draw(); fetchSoon(); });
@@ -218,5 +222,5 @@ export function mount(el, ctx) {
   canvas.addEventListener('pointercancel', cancelPan);
   canvas.addEventListener('lostpointercapture', cancelPan);
   refreshAll();
-  return { draw, dispose() { offManual(); offOverlay(); offResult(); offView(); offRf(); baseline.dispose(); cv.dispose(); latest.cancel(); fetchSoon.cancel(); } };
+  return { draw, dispose() { offManual(); offOverlay(); offFftState(); offResult(); offView(); offRf(); baseline.dispose(); cv.dispose(); latest.cancel(); fetchSoon.cancel(); } };
 }

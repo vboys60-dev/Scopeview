@@ -1,6 +1,6 @@
 // 每個 store 只有一份 FFT 參數與 runner；兩個頁面的控制列共用此接線。
 import { chLabel } from './alias.js';
-import { createFft } from './fft_runner.js';
+import { createFft, rangeOf } from './fft_runner.js';
 import { bindFftMarkerControls } from './fft_marker_controls.js';
 const states = new WeakMap();
 export function getFftState(ctx) {
@@ -21,6 +21,7 @@ export function getFftState(ctx) {
   // 先正規化來源，再讓 runner 建立新檔的工作參數。
   store.on(['file', 'channels'], source);
   const runner = createFft(ctx, catalog, p, {
+    onBusy: notify,
     onError: (e, manual) => manual ? ui.showError(e, 'FFT 失敗') : ui.toast(`FFT 失敗：${e.message}`, 'error', 6000),
     onReset: () => { clearTimeout(autoTimer); p.autoRbw = null; analysisOn = false; enabled(); store.command('fft.visible', false); notify(); },
   });
@@ -29,7 +30,7 @@ export function getFftState(ctx) {
     subscribe(fn) { listeners.add(fn); fn(); return () => listeners.delete(fn); },
     change(key, value) {
       p[key] = value;
-      if (key === 'rbw') { clearTimeout(autoTimer); if (value === null) p.autoRbw = autoBandwidth(store.get()); }
+      if (key === 'rbw') { clearTimeout(autoTimer); if (value === null) p.autoRbw = rangeOf(store.get()) ? null : autoBandwidth(store.get()); }
       runner.schedule(); notify();
     },
     setAnalysisOn(on) {
@@ -48,17 +49,17 @@ export function getFftState(ctx) {
   // 只讀 P3 的 fftView；以最後送出的 Auto 要求值比較，避免新結果造成循環。
   const followSpan = () => {
     clearTimeout(autoTimer);
-    if (p.rbw !== null || p.unit === 'Phase') return;
+    if (p.rbw !== null || p.unit === 'Phase' || rangeOf(store.get())) return;
     const next = autoBandwidth(store.get());
     if (next === null || (p.autoRbw > 0 && Math.abs(next / p.autoRbw - 1) < 0.05)) return;
     autoTimer = setTimeout(() => {
       const value = autoBandwidth(store.get());
-      if (p.rbw !== null || p.unit === 'Phase' || value === null) return;
+      if (p.rbw !== null || p.unit === 'Phase' || rangeOf(store.get()) || value === null) return;
       if (p.autoRbw > 0 && Math.abs(value / p.autoRbw - 1) < 0.05) return;
       p.autoRbw = value; runner.schedule(0); notify();
     }, 300);
   };
-  store.on(['fftView', 'fftResult', 'fftMarker'], followSpan);
+  store.on(['fftView', 'fftResult', 'fftMarker', 'rangeMode', 'cursors'], followSpan);
   store.on(['file', 'channels', 'fftMarker', 'fftResult'], notify);
   store.on(['fftResult'], st => {
     const r = st.fftResult;
@@ -115,7 +116,8 @@ export function bandwidthLimits(r) {
   return { min: factor * fs / r.n, max: factor * fs / Math.min(64, r.n) };
 }
 export function autoBandwidth(st) {
-  const r = st.fftResult, limits = bandwidthLimits(r), view = st.fftView ?? null;
+  const r = st.fftResult, meta = r?.requestMeta, current = rangeOf(st), view = st.fftView ?? null;
+  const limits = meta && JSON.stringify(meta.range) !== JSON.stringify(current) ? null : bandwidthLimits(r);
   const span = view ? view.f1 - view.f0 : r?.f_max;
   if (!limits || !Number.isFinite(span) || span <= 0) return null;
   return Math.max(limits.min, Math.min(limits.max, span / 1000));
@@ -143,10 +145,10 @@ export function mountBandwidthControls(el, ctx) {
       const input = controls[key]; input.disabled = !st.file || phase;
       if (document.activeElement !== input) input.value = p[key] === null ? 'Auto' : fmt.fmt(p[key], 'Hz');
     }
-    controls.rbw.title = limits ? `可設範圍 ${fmt.fmt(limits.min, 'Hz')}～${fmt.fmt(limits.max, 'Hz')}；Auto＝Span/1000（依範圍限制）` : 'Auto＝Span/1000（有頻譜後連動）';
+    controls.rbw.title = rangeOf(st) ? 'Auto＝閘內整段 FFT' : limits ? `可設範圍 ${fmt.fmt(limits.min, 'Hz')}～${fmt.fmt(limits.max, 'Hz')}；Auto＝Span/1000（依範圍限制）` : 'Auto＝Span/1000（有頻譜後連動）';
     controls.vbw.title = 'Auto＝不平滑；小於 RBW 時沿頻率軸平滑（本工具模擬）';
     const requested = p.rbw ?? p.autoRbw, actual = st.fftResult?.rbw;
-    hint.textContent = !phase && st.fftResult?.ok && requested > 0 && Number.isFinite(actual) && Math.abs(actual / requested - 1) > 0.01 ? `已限制為 ${fmt.fmt(actual, 'Hz')}` : '';
+    hint.textContent = !rangeOf(st) && !phase && st.fftResult?.ok && requested > 0 && Number.isFinite(actual) && Math.abs(actual / requested - 1) > 0.01 ? `已限制為 ${fmt.fmt(actual, 'Hz')}` : '';
   });
   return { ...controls, hint, dispose };
 }

@@ -165,7 +165,7 @@ def _self_check() -> None:
         from scope_tool.web.fft_rbw import video_smooth
         baseline = fftmod.spectrum(t, sin, "Hanning", "dBV", 50.)
         auto = A.fft("CHAN2", None, {}, **kw, rbw=None, vbw=None)
-        assert auto["rbw"] == baseline["rbw"] and auto["peaks"] == fr["peaks"]
+        assert auto["rbw"] == baseline["enbw"] and auto["peaks"] == fr["peaks"]
         assert auto["segments"] == 1 and auto["vbw"] is None
         assert np.array_equal(A._get_spec(auto["spectrum_id"])["mag"], baseline["mag"])
         phase_kw = {**kw, "unit": "Phase"}; base = fftmod.spectrum(t, sin, "Hanning", "Phase", 50.)

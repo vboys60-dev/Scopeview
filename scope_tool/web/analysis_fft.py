@@ -64,6 +64,8 @@ class FftMixin:
                 return fail("所選範圍內資料不足，無法計算 FFT", out_u)
             s = (fftmod.spectrum(t, v, window, unit, r_ohm, su, reference_time=(0.0 if phase_ref is None else phase_ref - dx.get(source, 0.0)) if unit == "Phase" else 0.0, unwrap=unwrap if unit == "Phase" else False) if rbw is None else
                  fft_rbw.welch(t, v, window, unit, r_ohm, su, rbw))
+            if rbw is None:
+                s["rbw"] = s["enbw"]
             # ponytail: VBW 變更重跑全 FFT；大檔慢時再加快取原始 mag。
             s["mag"], applied = fft_rbw.video_smooth(s["mag"], s["rbw"], vbw, s["df"])
             pk = [] if s["unit"] == "°" else fftmod.peaks(s["freq"], s["mag"], peak_count, s["lobe"],

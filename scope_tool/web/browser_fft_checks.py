@@ -142,6 +142,28 @@ def fft_page(c: Cdp, prep: str) -> None:
         c.wait(f"(async()=>{{{prep}return {ready}}})()", 20)
         c.wait("!!document.querySelector('.fftpage [aria-label=\"刪除 M1\"]')")
         assert not c.js("document.querySelector('.fftpage [data-add-marker]').disabled"), '切回振幅恢復新增'
+        # 兩個游標閘依次疊圖；改閘後立即停用按鈕，切換線性／對數視窗。
+        c.js("document.querySelector('.fftpage [data-clear-overlay]').click()")
+        kept = c.js(f"(async()=>{{{prep}return {{cursors:S.state.cursors,fftView:S.state.fftView}}}})()")
+        c.js(f"(async()=>{{{prep}const v=S.state.view;S.set({{rangeMode:'cursors',cursors:{{...S.state.cursors,x1:v.t0,x2:v.t0+(v.t1-v.t0)*.4}}}})}})()")
+        assert c.js("document.querySelector('.fftpage [data-pin]').disabled"), '換閘後應立即停用疊圖'
+        c.wait(f"(async()=>{{{prep}return S.state.fftResult?.requestMeta?.range?.[0]===S.state.cursors.x1&&!document.querySelector('.fftpage [data-pin]').disabled}})()", 20)
+        c.js(f"(async()=>{{{prep}const r=S.state.fftResult;S.set({{fftView:{{f0:Math.max(0,r.f_max/2-1e8),f1:Math.min(r.f_max,r.f_max/2+1e8)}}}});document.querySelector('.fftpage [data-pin]').click()}})()")
+        c.wait("!document.querySelector('.fftpage [data-clear-overlay]').disabled", 20)
+        c.js(f"(async()=>{{{prep}const v=S.state.view;S.set({{cursors:{{...S.state.cursors,x1:v.t0+(v.t1-v.t0)*.5,x2:v.t1}}}})}})()")
+        assert c.js("document.querySelector('.fftpage [data-pin]').disabled"), '換第二閘後應立即停用疊圖'
+        c.wait(f"(async()=>{{{prep}return S.state.fftResult?.requestMeta?.range?.[0]===S.state.cursors.x1&&!document.querySelector('.fftpage [data-pin]').disabled}})()", 20)
+        c.js("document.querySelector('.fftpage [data-pin]').click()")
+        c.wait("(async()=>{const o=await import('/js/analysis/fft_overlay.js');return o.list.length===2&&o.list[0].label!==o.list[1].label})()", 20)
+        c.js("document.querySelector('.fftpage [data-log]').click()")
+        c.pump(0.3)
+        assert c.js("document.querySelector('.fftpage [data-log]').checked"), '對數頻率切換'
+        c.js("document.querySelector('.fftpage [data-log]').click();document.querySelector('.fftpage [data-clear-overlay]').click()")
+        c.js(f"(async()=>{{{prep}S.set({{rangeMode:'all'}})}})()")
+        assert c.js("document.querySelector('.fftpage [data-pin]').disabled"), '清閘後應立即停用疊圖'
+        c.wait(f"(async()=>{{{prep}return S.state.fftResult?.requestMeta?.range===null&&!document.querySelector('.fftpage [data-pin]').disabled}})()", 20)
+        c.js("document.querySelector('.fftpage [data-clear-overlay]').click()")
+        c.js(f"(async()=>{{{prep}S.set({json.dumps(kept)})}})()")
         # 換來源清除，再加一點供重新開檔測試。
         source = c.js(f"(async()=>{{{prep}return S.state.fftResult.source}})()")
         c.js("(()=>{const e=document.querySelector('.fftpage__source select');if(e.options.length<2)throw Error('手動 Marker 驗收需要兩個來源');e.value=[...e.options].find(o=>o.value!==e.value).value;e.dispatchEvent(new Event('change'))})()")

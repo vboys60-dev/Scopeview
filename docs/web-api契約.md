@@ -118,7 +118,7 @@ bridge 對**任何非 200**（含非 JSON 的 500）與非 JSON 的 RPC 回應�
 - 後端只保留最近一次頻譜；`/fft`、`fft_track_rf` 的 `spectrum_id` 不是目前頻譜（含開新檔後）→ `STALE`。
 
 - `phase_ref`（顯示時間秒，null＝來源時間 0）與 `unwrap`（bool）必填；非 Phase 忽略。相位參考換成來源時間時扣除該來源 dx；非有限值回 BAD_REQUEST。`rbw`、`vbw` 必填且可為 null（Hz），version 維持 2。非 null 須為有限正數；非有限／≤0，或 `Phase` 帶非 null → `BAD_REQUEST`。
-- `rbw=null` 直接沿用整段 FFT，`rbw=df×enbw_bins`、`segments=1`；手動 RBW 使用 Welch：L=round(enbw_bins·Fs/rbw)，夾到 [64,n]（n<64 時 L=n），50% 重疊、功率平均，尾端不足 hop 的資料捨棄。回實際 `rbw=enbw=enbw_bins·Fs/L`，`n` 仍是範圍內總點數。
+- `rbw=null` 直接沿用整段 FFT，`rbw=enbw=enbw_bins·Fs/n`、`segments=1`；手動 RBW 使用 Welch：L=round(enbw_bins·Fs/rbw)，夾到 [64,n]（n<64 時 L=n），50% 重疊、功率平均，尾端不足 hop 的資料捨棄。回實際 `rbw=enbw=enbw_bins·Fs/L`，`n` 仍是範圍內總點數。
 - `vbw=null` 或 ≥實際 RBW 不平滑，回 `vbw=null`；否則於輸出單位域（含 dB）沿頻率做方框平均，寬 RBW²/VBW、點數取奇數並限於頻格數，兩端縮窗正規化；回套用的 VBW。這是本工具模擬做法，待真機比對，非頻譜儀等效公式。
 - 峰值、基準線、Track RF 與 `/fft` 都用平滑後軌跡；平滑時峰值不內插，頻率取格心。失敗時 `segments`、`vbw` 為 null。
 
@@ -200,7 +200,7 @@ float32 hi[n]   位移 16+12n      （mode=0 時 hi==lo）
 - 縱軸 ±5 格（10 格）；V/格表與自動縮放見 `analysis/scales.js`（逐條移植 `ui/analysis_chanbar.py`）。
 - µ 輸出一律 U+00B5；輸入（`parseSI`）U+00B5、U+03BC、`u` 都收。`fmt` 對齊 Qt：單位為 `""`、`%` 或以 `dB` 開頭不加前綴，其餘（含 V²、°）加 SI 前綴。
 ## 6. 前端 store 契約（`js/analysis/store.js`）
-- 狀態：`file, channels, selected(通道名), view{t0,t1}, cursors{x1,x2,y1,y2}, rangeMode(all|cursors), markerMode, rfPos({x,y}|null，Hz 全精度), threshold, fftResult, measurements`。
+- 狀態：`file, channels, selected(通道名), view{t0,t1}, cursors{x1,x2,y1,y2}, rangeMode(all|cursors), markerMode, rfPos({x,y}|null，Hz 全精度), threshold, fftResult（前端附加 requestMeta：該次請求的 source／range／dx）, measurements`。
 - `slots`：`[{slot, path, info, all:[原名], channels:[改名後名稱], infos:ChannelInfo[]}]`，缺值視為 `[]`。唯一寫入者 L5 `slots.js`；開／關檔由寫 file 的一方一併清為 `[]`。
 - `dataRev`：整數，缺值視為 0；槽位任何變動 +1，唯一寫入者 L5 `slots.js`。槽位變動不寫 file，監聽者用 dataRev 辨識同 gen 的資料變動；開／關檔歸零。
 - 通道記錄：`{name, unit, derived, color, visible, scale, position, vmin, vmax, time_offset}`。**`time_offset`（dx，秒）是唯一真值**，寫入者只有 chanbar／L5，經 `store.updateChannel`；送後端的 `dx` 由它組出（缺＝0）。
