@@ -208,3 +208,6 @@ GitHub 封裝（2026-11-14，使用者「在 github 上封裝 windows 執行檔�
 
 ## Gated FFT 授權（2026-12-14，使用者「Gated FFT 開工」；僅 Web，Qt 延後）
 依 `docs/GatedFFT實作計畫_20261214.md`；Codex 實作、Claude 驗收；分支 `feat/gated-fft`。可改：L1b `web/analysis_fft.py`、`web/analysis_check.py`（僅舊 rbw 斷言原地改）；L4 `fft_overlay.js`、`fftpane.js`；L5 `fft_runner.js`、`fft_state.js`；L0 `static/api_contract.json`、`docs/web-api契約.md`（僅說明文字）；自檢 `fft_overlay_check.mjs`、`browser_fft_checks.py`、新檔 `web/gated_fft_check.py`；`docs/離線分析功能規格.md`、`docs/驗證.md`。不動 RPC 方法／參數／型別／version、`analysis/*`、`ui/*`、`storage/*`。非 vendor 檔 ≤300 行（已滿者只能原地改）。
+
+## de-embedding 1a 授權（2026-12-14，使用者「de-embedding 1a 開工」）
+依 `docs/de-embedding實作計畫_20261214.md`；Codex 實作、Claude 驗收；分支 `feat/deembed-1a`。在凍結目錄 `scope_tool/analysis/` 只新增 `touchstone.py`、`deembed.py`、`deembed_check.py`（numpy only、各 ≤300 行）；不改任何既有 `.py`，不接畫面、契約、Web、Qt。
