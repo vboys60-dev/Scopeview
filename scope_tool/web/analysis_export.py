@@ -7,7 +7,7 @@ from pathlib import Path
 
 from scope_tool.contracts import ScopeError
 from scope_tool.storage import csv_export
-from scope_tool.storage.writer import timestamped
+from scope_tool.storage.writer import _atomic, timestamped
 from scope_tool.web.analysis_util import BadRequest, StaleError, _range
 
 
@@ -58,9 +58,8 @@ class ExportMixin:
         stem = path.stem if path else "waveform"
         meta = [("Source File", str(path or "(unsaved)")), *snap["meta"],
                 ("Exported At", dt.datetime.now().isoformat(" ", "seconds"))]
-        p = timestamped(out_dir, f"{stem}_量測", "csv")
-        try:
-            with open(p, "w", newline="", encoding="utf-8-sig") as f:
+        def write(tmp: Path) -> None:
+            with tmp.open("w", newline="", encoding="utf-8-sig") as f:
                 w = csv.writer(f)
                 w.writerows(meta)
                 w.writerow([])
@@ -72,6 +71,9 @@ class ExportMixin:
                     w.writerow([_en_label(r["_label"]), r["unit"], *((prefix if k != "count" else "") + repr(s[k]) for k in
                                 ("current", "mean", "min", "max", "range", "std", "count"))] + [""] if s
                                else [_en_label(r["_label"]), r["unit"], *[""] * 7, r["reason"] or ""])
+        try:
+            p = timestamped(out_dir, f"{stem}_量測", "csv")
+            _atomic(p, write)
         except OSError as e:
             raise ScopeError(f"匯出量測結果失敗：{e}") from e
         return {"path": str(p)}
@@ -87,7 +89,7 @@ class ExportMixin:
             raise ScopeError("沒有來源檔資料夾，請指定輸出資料夾")
         try:
             p = timestamped(out_dir, f"{path.stem if path else 'waveform'}_報告", "html")
-            p.write_text(html, encoding="utf-8")
+            _atomic(p, lambda tmp: tmp.write_text(html, encoding="utf-8"))
         except OSError as e:
             raise ScopeError(f"匯出報告失敗：{e}") from e
         return {"path": str(p)}

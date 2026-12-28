@@ -9,6 +9,7 @@ import numpy as np
 from scope_tool.analysis import fft as fftmod
 from scope_tool.analysis import marker as markermod
 from scope_tool.analysis.peaks import SORTS
+from scope_tool.contracts import ScopeError
 from scope_tool.web import decimate, fft_rbw
 from scope_tool.web.analysis_util import BadRequest, StaleError, _clean, _dx, _range
 
@@ -83,7 +84,12 @@ class FftMixin:
                            "effective_n": s["effective_n"], "r_ohm": s["r_ohm"], "f_min": float(s["freq"][0]),
                            "f_max": float(s["freq"][-1]), "segments": s.get("segments", 1), "vbw": applied, "peaks": [{"x": x, "y": y} for x, y in pk]})
 
-        return work()
+        try:
+            return work()
+        except ScopeError:
+            with self._lock:
+                self._spec = None
+            raise
 
     def _get_spec(self, sid: str) -> dict:
         with self._lock:

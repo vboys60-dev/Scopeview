@@ -81,6 +81,35 @@ class Analysis(SlotMixin, DecodeMixin, FftMixin, ExportMixin, MeasureMixin):
     def _raw_names(self) -> set[str]:
         return set(self._main).union(*self._slots.values())
 
+    def _forget(self, names: set[str]) -> None:
+        """呼叫者必須持鎖；移除通道及所有引用它們的快照。"""
+        self._waves = [w for w in self._waves if w.channel not in names]
+        for name in names:
+            self._units.pop(name, None)
+            self._pyr.pop(name, None)
+        if self._snap and any(r.get(k) in names for r in self._snap["results"] for k in ("channel", "channel2")):
+            self._snap = None
+        if self._spec and self._spec.get("source") in names:
+            self._spec = None
+        if self._dec and names.intersection(self._dec["meta"]["channels"].values()):
+            self._dec = None
+
+    def _add_derived(self, gen: int, sources: list[Waveform], t: np.ndarray,
+                     v: np.ndarray, unit: str) -> Waveform:
+        """呼叫者必須持鎖；核對計算前的來源物件後才配置 F 編號與登記。"""
+        self._alive(gen)
+        current = {w.channel: w for w in self._waves}
+        if any(current.get(w.channel) is not w for w in sources):
+            raise StaleError("衍生通道來源已變更，請重新計算")
+        while f"F{self._next_f}" in current:
+            self._next_f += 1
+        name = f"F{self._next_f}"  # F 編號不重用
+        self._next_f += 1
+        w = Waveform(name, t, v)
+        self._waves.append(w)
+        self._units[name] = unit
+        return w
+
     # ---------------------------------------------------------------- 開檔
     def open_waveform(self, path: str) -> dict:
         p = Path(path).expanduser()
@@ -158,15 +187,7 @@ class Analysis(SlotMixin, DecodeMixin, FftMixin, ExportMixin, MeasureMixin):
             args = (wb.time, wb.voltage, units[wb.channel]) if wb else (None, None, "")
             t, v, unit = mathfn.derive(op, wa.time, wa.voltage, units[wa.channel], *args, float(param))
             with self._lock:
-                self._alive(gen)
-                names = {w.channel for w in self._waves}
-                while f"F{self._next_f}" in names:
-                    self._next_f += 1
-                name = f"F{self._next_f}"  # F 編號不重用
-                self._next_f += 1
-                w = Waveform(name, t, v)
-                self._waves.append(w)
-                self._units[name] = unit
+                w = self._add_derived(gen, [wa, wb] if wb else [wa], t, v, unit)
                 return _clean(self._info(w, self._units, gen))
 
         return work()
@@ -183,19 +204,11 @@ class Analysis(SlotMixin, DecodeMixin, FftMixin, ExportMixin, MeasureMixin):
             opts["bw"] = bw
         v, detail = derive_deembed(wa.time, wa.voltage, Path(path).expanduser(), mode, **opts)
         with self._lock:
-            self._alive(gen)
-            names = {w.channel for w in self._waves}
-            while f"F{self._next_f}" in names:
-                self._next_f += 1
-            name = f"F{self._next_f}"
-            self._next_f += 1
-            w = Waveform(name, wa.time, v)
-            self._waves.append(w)
-            self._units[name] = units[a]
+            w = self._add_derived(gen, [wa], wa.time, v, units[a])
             if detail["limited_bands_hz"]:
                 bands = "、".join(f"{lo:.9g}–{hi:.9g} Hz" for lo, hi in detail["limited_bands_hz"])
                 logging.getLogger("scope_tool.web").warning(
-                    "%s 提升觸及 %s dB 上限；頻帶：%s", name, max_boost_db, bands)
+                    "%s 提升觸及 %s dB 上限；頻帶：%s", w.channel, max_boost_db, bands)
             return _clean({**self._info(w, self._units, gen), "limited_bands_hz": detail["limited_bands_hz"]})
 
     def close_waveform(self) -> None:
@@ -210,10 +223,7 @@ class Analysis(SlotMixin, DecodeMixin, FftMixin, ExportMixin, MeasureMixin):
             names = [w.channel for w in self._waves]
             if name not in names or name in self._raw_names():
                 raise ScopeError("只能刪除衍生通道")
-            i = names.index(name)
-            self._waves.pop(i)
-            self._units.pop(name, None)
-            self._pyr.pop(name, None)
+            self._forget({name})
         return None
 
 

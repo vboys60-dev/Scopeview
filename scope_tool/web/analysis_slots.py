@@ -62,17 +62,7 @@ class SlotMixin:
 
     def _drop_slot(self, slot: str) -> None:
         """呼叫者持鎖；只清除引用此槽的快照，保留已算出的衍生通道。"""
-        names = set(self._slots.pop(slot, []))
-        self._waves = [w for w in self._waves if w.channel not in names]
-        for name in names:
-            self._units.pop(name, None)
-            self._pyr.pop(name, None)
-        if self._snap and any(r.get(k) in names for r in self._snap["results"] for k in ("channel", "channel2")):
-            self._snap = None
-        if self._spec and self._spec.get("source") in names:
-            self._spec = None
-        if self._dec and names.intersection(self._dec["meta"]["channels"].values()):
-            self._dec = None
+        self._forget(set(self._slots.pop(slot, [])))
 
 
 if __name__ == "__main__":

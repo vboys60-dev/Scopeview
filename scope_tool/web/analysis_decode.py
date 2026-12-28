@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from scope_tool.contracts import ScopeError
-from scope_tool.storage.writer import timestamped
+from scope_tool.storage.writer import _atomic, timestamped
 from scope_tool.web.analysis_util import BadRequest, StaleError
 from scope_tool.web.logic import prepare, validate_time, MAX_FRAMES, MAX_FIELDS
 
@@ -136,9 +136,8 @@ class DecodeMixin:
         out = Path(directory).expanduser() if directory is not None else (source.parent if source else None)
         if out is None:
             raise ScopeError('沒有來源檔資料夾，請指定輸出資料夾')
-        try:
-            p = timestamped(out, f"{source.stem if source else 'waveform'}_解碼", 'csv')
-            with p.open('w', newline='', encoding='utf-8-sig') as stream:
+        def write(tmp: Path) -> None:
+            with tmp.open('w', newline='', encoding='utf-8-sig') as stream:
                 writer = csv.writer(stream)
                 writer.writerow(['來源檔', str(source or '（未存檔）')])
                 for k, label in (('channels', '通道'), ('thresholds', '門檻'), ('options', '選項'), ('decoded_at', '解碼時間')):
@@ -160,6 +159,9 @@ class DecodeMixin:
                     for addr in snap['addresses']:
                         writer.writerow([repr(float(addr[k])) if k in ('t_from', 't_to') and addr[k] is not None else addr[k]
                                          for k in ('da', 'pid', 'bcr', 'dcr', 'static', 't_from', 't_to', 'how', 'note')])
+        try:
+            p = timestamped(out, f"{source.stem if source else 'waveform'}_解碼", 'csv')
+            _atomic(p, write)
         except OSError as exc:
             raise ScopeError(f'匯出解碼結果失敗：{exc}') from exc
         return {'path': str(p)}
