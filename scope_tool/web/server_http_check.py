@@ -72,7 +72,9 @@ def _http_check(handler_cls: type) -> None:
     for length in ("abc", "-1", "²", "9" * 30, str(8 * 1024 * 1024 + 1)):
         with connection() as client:
             send(client, length)
-            if sys.platform != "win32": send(client, "2", b"{}")  # 若沒關線，伺服器會回應這筆（recv 得到 b"H"）；Windows 關線有未讀資料會 RST 吞掉 400，改只靠 closed()
+            if sys.platform != "win32":  # Windows 關線有未讀資料會 RST 吞掉 400，改只靠 closed()
+                try: send(client, "2", b"{}")  # 若沒關線，伺服器會回應這筆（recv 得到 b"H"）
+                except (ConnectionResetError, BrokenPipeError): pass  # 伺服器可能已先拒絕並關線
             status, payload = response(client)
             assert status == 400 and payload["error"]["code"] == "BAD_REQUEST", length
             assert closed(client), length  # 無 body 也立即拒絕並關線
