@@ -174,7 +174,7 @@ export async function openSlots(ctx, modal) {
 export async function alignSlot({ store, bridge, ui }, name) {
   const st = store.get(), slot = (st.slots ?? []).find(s => s.channels.includes(name));
   const main = st.file?.channels.find(c => c.name === name.slice(name.indexOf('.') + 1)) ?? st.file?.channels[0];
-  if (!slot || !main) { ui.toast('無法對齊：找不到主檔或比對通道'); return; }
+  if (!slot || !main) { ui.toast('無法對齊：找不到主檔或比對通道'); store.command('measure.refresh'); return; }
   const signature = s => JSON.stringify([s.file?.gen, s.dataRev, rangeOf(s), s.threshold, dxOf(s.channels)]);
   const sig = signature(st);
   try {
@@ -184,9 +184,10 @@ export async function alignSlot({ store, bridge, ui }, name) {
     const row = r.results?.[0], delta = row?.stats?.current;
     if (signature(store.get()) !== sig || r.gen !== st.file.gen) throw new Error('資料或量測設定已變更，請重新對齊');
     if (!row?.ok || !Number.isFinite(delta)) throw new Error(row?.reason || '量測沒有有效結果');
+    if (delta === 0) { store.command('measure.refresh'); return; }
     const channels = store.get().channels.filter(c => slot.channels.includes(c.name))
       .map(c => ({ name: c.name, time_offset: (c.time_offset ?? 0) - delta }));
     store.command('view.historyGroup', { key: 'align', continuous: true });
     try { store.command('view.zoomRect', { channels }); } finally { store.command('view.historyGroup', { end: true }); }
-  } catch (e) { ui.toast(`無法對齊：${e?.message || e?.reason || '量測失敗'}`); }
+  } catch (e) { ui.toast(`無法對齊：${e?.message || e?.reason || '量測失敗'}`); store.command('measure.refresh'); }
 }

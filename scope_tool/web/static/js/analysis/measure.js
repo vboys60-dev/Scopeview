@@ -102,6 +102,7 @@ export function createMeasure({ store, bridge, appState }, { delay = 150, onErro
     if (st.measurements.length) schedule();
   });
   lastSig = sigOf(store.get());
+  store.onCommand("measure.refresh", schedule); // 對齊未位移：量測版本已被推進，需重算
   return Object.assign(ctl, { add, remove, clear, track, schedule, run });
 }
 

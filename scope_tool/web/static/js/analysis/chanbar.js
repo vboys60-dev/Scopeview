@@ -1,6 +1,7 @@
 // L5：精簡通道 chip 與各通道 Vertical 欄位；通道設定經 store.updateChannel。
 // 處理意圖：channel.shift_intent、channel.scale_intent（絕對值）。DOM／手感待真人驗證。
 import { mount as mountVertical, hasDx } from "./vertical.js";
+import { staleDecode } from "./slots.js";
 import { chLabel, aliasValue, aliasError } from "./alias.js";
 import { gridSelect } from "./grids.js";
 import { setChannelColor, resetChannelColor } from "./channel_colors.js";
@@ -98,7 +99,7 @@ export function mount(el, ctx) {
       const rm = h("button", "chip__remove", "×"); rm.title = "刪除此衍生波形";
       rm.onclick = async () => {
         if (!await ui.confirm(`刪除衍生波形 ${c.name}？`, "刪除波形")) return;
-        try { await bridge.call("remove_channel", { name: c.name }); store.removeChannel(c.name, "user"); } catch (e) { ui.showError(e); }
+        try { await bridge.call("remove_channel", { name: c.name }); store.removeChannel(c.name, "user"); store.set(staleDecode(store.get(), [c.name])); } catch (e) { ui.showError(e); }
       };
       parts.push(rm);
     }
