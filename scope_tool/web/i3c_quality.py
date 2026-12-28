@@ -3,7 +3,10 @@ from __future__ import annotations
 """取樣、截斷、效能與記憶體向量 28–40。"""
 import json
 import platform
-import resource
+try:
+    import resource
+except ImportError:
+    resource = None  # Windows 無 Unix resource 模組
 import subprocess
 import sys
 from time import perf_counter
@@ -165,11 +168,14 @@ def quality_vectors(heavy: bool = True) -> list[str]:
     print(f'10M×2 / 20,000 bytes: {elapsed:.3f} s; {platform.platform()}; {chip or platform.machine()}')
     passed.append('38')
     del waves, r
-    for repeats in (1, 5):
-        proc = subprocess.run([sys.executable, '-B', '-m', 'scope_tool.web.i3c_quality', '--memory', str(repeats)],
-                              capture_output=True, text=True, check=True)
-        print(f'峰值 RSS（獨立子程序，{repeats} 次解碼）: {proc.stdout.strip()} MiB')
-    passed.append('40')
+    if resource is not None:
+        for repeats in (1, 5):
+            proc = subprocess.run([sys.executable, '-B', '-m', 'scope_tool.web.i3c_quality', '--memory', str(repeats)],
+                                  capture_output=True, text=True, check=True)
+            print(f'峰值 RSS（獨立子程序，{repeats} 次解碼）: {proc.stdout.strip()} MiB')
+        passed.append('40')
+    else:
+        print('峰值 RSS：Windows 無 resource 模組，略過')
     return passed
 
 
