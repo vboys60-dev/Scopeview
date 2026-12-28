@@ -221,3 +221,8 @@ GitHub 封裝（2026-11-14，使用者「在 github 上封裝 windows 執行檔�
 
 ## demo 檔解碼修正授權（2026-12-14，使用者「修那兩項 讓opus規劃 sonnet high動工」；僅 Web，Qt 延後）
 依 `docs/驗證.md`「H5參考波形 demo 檔解碼比對」；Sonnet 實作、主控驗收。可改：L1b `web/espi_decode.py`（僅 ndata 那行）、`web/espi_check.py`（僅 `check()` 新案例）；L1b `web/i3c_events.py`（SDA 邊沿早於 SCL 下降緣 ≤2 ns 時排在下降緣之後，新常數 `SKEW` 與 `__main__` 自檢；i2c／i3c 共用）；`docs/驗證.md`（該節兩條原地改）。不動其他解碼器、契約、`analysis/*`、`storage/*`、`ui/*`。非 vendor 檔 ≤300 行。
+
+## P1 修正授權（2026-12-28，使用者「全照建議開工」，審查統一由 Claude Code Opus High 接手；Qt `ui/*`、契約、`contracts.py`、`config.py`、`analysis/measure.py` 不動）
+- 解凍並授權：`storage/{csv_export,writer,reader}.py`、`analysis/{deembed,deembed_check}.py`（`MAX_NFFT=2^26`）、`instruments/{base,base_check,infiniivision,infiniium}.py`；登記新檔 `instruments/{infiniivision_check,infiniium_check}.py`（T2／T3）；L1b `web/{i3c_events,i3c_check,usbpd_decode,usbpd_check,espi_decode,espi_check}.py`；文件 `HANDOFF.md`、`docs/驗證.md`、`docs/離線分析功能規格.md`（USB PD 節）。
+- 硬規則 8 例外：`INKSaver`、`MESSage:CLEar`、`*CLS` 不等 `*OPC?`。
+- 舊 CSV 本次不做相容；`#4`/`#8` 未上機前標註 `# 待真機驗證`；非 vendor 檔 ≤300 行。
