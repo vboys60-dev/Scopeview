@@ -4,15 +4,111 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import h5py
 import numpy as np
 
 from scope_tool.contracts import WaveformFormat
-from scope_tool.storage.writer import _unique_names, timestamped, write_waveform
+from scope_tool.storage.writer import _atomic, _unique_names, timestamped, write_waveform
+
+
+def _check_hdf5_oserror(tmpdir: Path) -> None:
+    """h5py 寫入或關檔時丟 RuntimeError（磁碟滿等）→ 外層收到 OSError，且無殘檔。"""
+    from scope_tool.instruments.fake import FakeDriver
+
+    result = FakeDriver().capture(["CHAN1"], 10, retrigger=False)
+    close = h5py.File.__exit__
+
+    def fail_write(*args, **kwargs):
+        raise RuntimeError("磁碟已滿")
+
+    def fail_close(self, *args):
+        close(self, *args)
+        raise RuntimeError("關檔失敗")
+
+    for target, name, boom in [(h5py.Group, "create_dataset", fail_write), (h5py.File, "__exit__", fail_close)]:
+        out = tmpdir / name
+        with patch.object(target, name, boom):
+            try:
+                write_waveform(out, "full", result, WaveformFormat.HDF5)
+            except OSError:
+                pass
+            except RuntimeError as e:
+                raise AssertionError(f"{name}：應轉成 OSError，實際 RuntimeError（{e}）") from e
+            else:
+                raise AssertionError(f"{name}：應拋 OSError")
+        assert not list(out.iterdir()), f"{name}：有殘檔 {list(out.iterdir())}"
+
+
+def _check_tmp_untouched(tmpdir: Path) -> None:
+    """既存的 .tmp 檔不被覆寫或刪除（寫入成功與失敗都一樣）。"""
+    def fail(tmp: Path) -> None:
+        tmp.write_bytes(b"half")
+        raise RuntimeError("中斷")
+
+    plain = tmpdir / "plain"
+    plain.write_bytes(b"")
+    for stem, write in [("ok.bin", lambda t: t.write_bytes(b"new")), ("fail.bin", fail)]:
+        old = tmpdir / f"{stem}.tmp"
+        old.write_bytes(b"keep")
+        path = tmpdir / stem
+        path.write_bytes(b"")
+        try:
+            _atomic(path, write)
+        except RuntimeError:
+            assert stem == "fail.bin" and not path.exists()
+        else:
+            assert path.read_bytes() == b"new"
+            assert path.stat().st_mode == plain.stat().st_mode, "暫存檔改變了成品權限"
+        assert old.exists() and old.read_bytes() == b"keep", f"{old.name} 被動到"
+    assert len(list(tmpdir.glob("*.tmp"))) == 2, "暫存檔未清乾淨"
+
+
+def _check_cleanup_independent(tmpdir: Path) -> None:
+    """暫存檔與佔位空檔任一清理失敗，另一個仍要清掉，且原始例外不被遮蓋。"""
+    unlink = Path.unlink
+    for broken in ("tmp", "placeholder"):
+        out = tmpdir / broken
+        out.mkdir()
+        path = out / "a.bin"
+        path.write_bytes(b"")
+
+        def flaky(self: Path, *args, **kwargs):
+            if (self != path) == (broken == "tmp"):
+                raise PermissionError("清不掉")
+            unlink(self, *args, **kwargs)
+
+        def fail(tmp: Path) -> None:
+            tmp.write_bytes(b"half")
+            raise RuntimeError("原始錯誤")
+
+        with patch.object(Path, "unlink", flaky):
+            try:
+                _atomic(path, fail)
+            except RuntimeError:
+                pass
+            except OSError as e:
+                raise AssertionError(f"{broken}：原始例外被清理錯誤遮蓋（{e}）") from e
+        left = list(out.iterdir())
+        assert len(left) == 1 and (left[0] == path) == (broken == "placeholder"), f"{broken}：{left}"
+
+
+def _check_unique_names(tmpdir: Path) -> None:
+    """補後綴後仍不得撞名。"""
+    for names in (["A", "A", "A_2"], ["A_2", "A", "A", "A"], ["CHAN1", "CH1", "CH1"]):
+        out = _unique_names(names, "CH{n}")
+        assert len(set(out)) == len(names), f"{names} → {out}"
+    assert _unique_names(["A", "A", "A"], "CH{n}") == ["A", "A_2", "A_3"]
+
+
+_CHECKS = (_check_hdf5_oserror, _check_tmp_untouched, _check_cleanup_independent, _check_unique_names)
 
 
 def _self_check() -> None:
+    for check in _CHECKS:
+        with tempfile.TemporaryDirectory() as tmp:
+            check(Path(tmp))
     assert _unique_names(["CHAN1", "SDA1", "Channel 2", "CH1", "SCL1"], "CH{n}") == ["CHAN1", "SDA1", "CH2", "CH1", "SCL1"]
     from scope_tool.instruments.fake import FakeDriver
 

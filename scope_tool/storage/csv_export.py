@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import math
 import tempfile
 from pathlib import Path
@@ -67,7 +68,7 @@ def export_csv(directory: Path, name: str, waveforms: list[Waveform],
     try:
         def write(tmp: Path) -> None:
             with tmp.open("w", encoding="utf-8", newline="") as stream:
-                stream.write(",".join(header) + "\n")
+                csv.writer(stream, lineterminator="\n").writerow(header)  # 標籤含逗號時加引號
                 for start in range(0, len(selected[0]), _BLOCK):
                     block = np.column_stack([column[start:start + _BLOCK] for column in selected])
                     np.savetxt(stream, block, fmt=formats, delimiter=",")
@@ -88,6 +89,7 @@ def _self_check() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         path = export_csv(directory, "precision", waves)
+        assert path.read_bytes().startswith(b"Time(s),CH1(V),CH2(V)\n")  # 一般表頭不加引號
         restored = read_waveform_file(path)
         for wave in restored:
             assert np.max(np.abs(wave.time - time)) < 1e-12

@@ -12,6 +12,7 @@ import h5py
 import numpy as np
 
 from scope_tool.contracts import ScopeError, Waveform
+from scope_tool.storage.writer import _dedupe
 
 
 def read_file_info(path: Path) -> dict[str, str]:
@@ -19,7 +20,7 @@ def read_file_info(path: Path) -> dict[str, str]:
     if path.suffix.lower() not in (".h5", ".hdf5"):
         return {}
     try:
-        with h5py.File(path, "r") as hf:
+        with path.open("rb") as fh, h5py.File(fh, "r") as hf:  # 同 read_waveform_file
             if "ScopeTool" not in hf:
                 return {}
             attrs = hf["ScopeTool"].attrs
@@ -30,16 +31,23 @@ def read_file_info(path: Path) -> dict[str, str]:
 
 
 def read_waveform_file(path: Path) -> list[Waveform]:
-    """從檔案讀取波形。支援 .csv、.h5、.hdf5、.bin（Keysight AG10）格式。"""
+    """從檔案讀取波形。支援 .csv、.h5、.hdf5、.bin（Keysight AG10）格式。
+
+    通道名保證唯一：撞名者加 #2、#3（BIN 以通道標籤 SDA1、TX1… 當通道名）。
+    """
     suffix = path.suffix.lower()
     if suffix == ".bin":
-        return _read_bin(path)
-    if suffix == ".csv":
-        return _read_csv(path)
+        from scope_tool.storage.bin_reader import read_bin_file
+        waves = [w for _, w in read_bin_file(path)]
+    elif suffix == ".csv":
+        waves = _read_csv(path)
     elif suffix in (".h5", ".hdf5"):
         with path.open("rb") as fh:  # 直讀不整檔讀入；不傳字串路徑（Windows 中文路徑、HDF5 檔案鎖）
-            return read_waveform_bytes(fh)
-    raise ScopeError(f"不支援的檔案格式：{suffix}。請使用 .csv、.h5 / .hdf5 或 .bin 檔案。")
+            waves = read_waveform_bytes(fh)
+    else:
+        raise ScopeError(f"不支援的檔案格式：{suffix}。請使用 .csv、.h5 / .hdf5 或 .bin 檔案。")
+    names = _dedupe([w.channel for w in waves], "#")
+    return [w if w.channel == n else replace(w, channel=n) for w, n in zip(waves, names)]
 
 
 def read_waveform_bytes(data: bytes | io.BufferedReader) -> list[Waveform]:
@@ -51,19 +59,6 @@ def read_waveform_bytes(data: bytes | io.BufferedReader) -> list[Waveform]:
         raise
     except Exception as e:
         raise ScopeError(f"讀取 HDF5 資料時發生錯誤：{e}")
-
-
-def _read_bin(path: Path) -> list[Waveform]:
-    """BIN 以通道標籤當通道名（SDA1、TX1…）；標籤重複時加 #2、#3 以維持唯一。"""
-    from scope_tool.storage.bin_reader import read_bin_file
-    seen: dict[str, int] = {}
-    waves = []
-    for label, w in read_bin_file(path):
-        seen[label] = seen.get(label, 0) + 1
-        if seen[label] > 1:
-            w = replace(w, channel=f"{label}#{seen[label]}")
-        waves.append(w)
-    return waves
 
 
 def _read_csv(path: Path) -> list[Waveform]:
@@ -84,14 +79,14 @@ def _read_csv(path: Path) -> list[Waveform]:
                 raise ScopeError("CSV 檔案無資料列。")
 
             # 逐行讀資料
-            time_list, volt_dict = [], {col: [] for col in channels}
+            time_list, volts = [], [[] for _ in channels]  # 依欄位置存，欄名重複也不混
             for row_idx, row in enumerate(rows, 2):
                 if len(row) != len(header):
                     raise ScopeError(f"CSV 第 {row_idx} 列欄位數不符。")
                 try:
                     time_list.append(float(row[0]))
-                    for col_idx, col in enumerate(channels, 1):
-                        volt_dict[col].append(float(row[col_idx]))
+                    for values, cell in zip(volts, row[1:]):
+                        values.append(float(cell))
                 except ValueError as e:
                     raise ScopeError(f"CSV 第 {row_idx} 列資料格式錯誤：{e}")
 
@@ -99,9 +94,9 @@ def _read_csv(path: Path) -> list[Waveform]:
             return [Waveform(
                 channel=f"CHAN{col[2:-3]}" if re.fullmatch(r"CH[0-9]+\(V\)", col) else col[:-3],
                 time=time,
-                voltage=np.array(volt_dict[col], dtype=np.float64),
+                voltage=np.array(values, dtype=np.float64),
                 preamble=None
-            ) for col in channels]
+            ) for col, values in zip(channels, volts)]
 
     except ScopeError:
         raise

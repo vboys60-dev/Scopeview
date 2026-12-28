@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import csv
+import os
+import shutil
+import struct
+import tempfile
 from pathlib import Path
 
 import h5py
@@ -12,10 +16,75 @@ from scope_tool.contracts import ScopeError
 from scope_tool.storage.reader import read_file_info, read_waveform_bytes, read_waveform_file
 
 
+def _write_bin(path: Path, labels: list[str]) -> None:
+    """組最小 AG10 檔；第 i 通道（從 1 起）的電壓全為 i。"""
+    from scope_tool.storage.bin_reader import _DATA_HEADER, _WAVE_HEADER
+
+    body = b""
+    for i, label in enumerate(labels, 1):
+        body += _WAVE_HEADER.pack(_WAVE_HEADER.size, 1, 1, 4, 1, 1, 0, 0.25, 0, 2, 1,
+                                  b"", b"", b"", label.encode(), 0, 0)
+        body += _DATA_HEADER.pack(_DATA_HEADER.size, 1, 4, 16) + np.full(4, i, dtype="<f4").tobytes()
+    path.write_bytes(struct.pack("<2s2sii", b"AG", b"10", 12 + len(body), len(labels)) + body)
+
+
+def _check_unique_channels(tmpdir: Path) -> None:
+    """撞名／含逗號標籤：BIN → CSV → 重讀後名稱唯一且資料對應正確。"""
+    from scope_tool.storage.csv_export import export_csv
+
+    for i, labels in enumerate((["A", "A", "A#2"], ["CHAN1", "CH1"], ["A,B", "C"])):
+        path = tmpdir / f"{i}.bin"
+        _write_bin(path, labels)
+        first = read_waveform_file(path)
+        again = read_waveform_file(export_csv(tmpdir, f"case{i}", first))
+        for step, waves in (("BIN", first), ("CSV", again)):
+            names = [w.channel for w in waves]
+            assert len(set(names)) == len(labels), f"{labels} 讀 {step} 撞名：{names}"
+            assert [w.voltage[0] for w in waves] == list(range(1, len(labels) + 1)), f"{labels} {step} 資料錯位"
+        if "A,B" in labels:
+            assert [w.channel for w in again] == labels
+
+
+def _check_duplicate_sources(tmpdir: Path) -> None:
+    """外來 CSV 欄名重複、H5 群組名正規化後撞名，都要分開且資料不混。"""
+    path = tmpdir / "dup.csv"
+    path.write_text("Time(s),CH1(V),CH1(V)\n0,1,2\n1,1,2\n", encoding="utf-8")
+    h5 = tmpdir / "dup.h5"
+    with h5py.File(h5, "w") as hf:
+        for name, value in (("CHAN1", 1.0), ("Channel 1", 2.0)):
+            group = hf.create_group(f"Waveforms/{name}")
+            group.create_dataset(f"{name}Data", data=np.full(2, value))
+            group.attrs.update({"XInc": 1.0, "XOrg": 0.0})
+    for source in (path, h5):
+        waves = read_waveform_file(source)
+        assert [w.channel for w in waves] == ["CHAN1", "CHAN1#2"], [w.channel for w in waves]
+        assert [w.voltage.tolist() for w in waves] == [[1.0, 1.0], [2.0, 2.0]]
+    assert waves[0].time is waves[1].time and not waves[1].time.flags.writeable
+
+
+def _check_file_info(tmpdir: Path) -> None:
+    """中文檔名可讀資訊；POSIX 下檔案被鎖時仍可讀。"""
+    path = tmpdir / "中文資訊.h5"
+    with h5py.File(path, "w") as hf:
+        hf.create_group("ScopeTool").attrs["Model"] = "DSO-X 3014G"
+    assert read_file_info(path) == {"Model": "DSO-X 3014G"}
+    if os.name != "posix":
+        return
+    import fcntl
+
+    with path.open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert read_file_info(path) == {"Model": "DSO-X 3014G"}
+
+
+_CHECKS = (_check_unique_channels, _check_duplicate_sources, _check_file_info)
+
+
 def _self_check() -> None:
     """自我檢查。寫測試檔讀回驗證。"""
-    import tempfile
-    import shutil
+    for check in _CHECKS:
+        with tempfile.TemporaryDirectory() as tmp:
+            check(Path(tmp))
 
     tmpdir = Path(tempfile.gettempdir()) / "scope_tool_reader_test"
     tmpdir.mkdir(exist_ok=True)
