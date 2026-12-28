@@ -178,7 +178,7 @@ export function mount(el, ctx) {
     }
     draw();
   });
-  store.on(["opening"], () => { if (!store.get().opening) fetchSoon(); }); // 開檔取消時補取被略過的請求
+  const offOpening = store.on(["opening"], () => { if (!store.get().opening) fetchSoon(); }); // 開檔取消時補取被略過的請求
   logBox.addEventListener("change", () => { env = null; fetchSoon(); draw(); });
 
   // RF：按鈕與點擊都只發 rf.intent。x 為目前 RF（無則視窗中心）。
@@ -222,5 +222,5 @@ export function mount(el, ctx) {
   canvas.addEventListener('pointercancel', cancelPan);
   canvas.addEventListener('lostpointercapture', cancelPan);
   refreshAll();
-  return { draw, dispose() { offManual(); offOverlay(); offFftState(); offResult(); offView(); offRf(); baseline.dispose(); cv.dispose(); latest.cancel(); fetchSoon.cancel(); } };
+  return { draw, dispose() { offManual(); offOverlay(); offFftState(); offResult(); offView(); offRf(); offOpening(); baseline.dispose(); cv.dispose(); latest.cancel(); fetchSoon.cancel(); } };
 }

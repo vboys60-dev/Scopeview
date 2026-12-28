@@ -224,7 +224,55 @@ assert.equal(slotPatch({ ...st, decodeResult }, 'Mem1', null, colors, scales).de
   assert.equal(calls[0][1].entries[0].channel, 'CHAN1'); assert.equal(calls[0][1].entries[0].edge_level2, 'middle');
   assert.deepEqual(store.get().channels.map(c => c.time_offset), [0, .05, .15000000000000002]);
   store.command('view.undo'); assert.deepEqual(store.get().channels.map(c => c.time_offset), [0, .1, .2]);
+  let refreshed = 0; store.onCommand('measure.refresh', () => refreshed++);
+  await alignSlot(ctx, 'Mem1.CHAN1'); assert.equal(refreshed, 0, '有位移時由既有路徑重測');
+  store.command('view.undo');
   row = { ok: false, reason: 'EDGE_NOT_FOUND' }; await alignSlot(ctx, 'Mem1.CHAN1');
   assert.deepEqual(store.get().channels.map(c => c.time_offset), [0, .1, .2]); assert.match(messages.at(-1), /EDGE_NOT_FOUND/);
+  assert.equal(refreshed, 1, '失敗要重測');
+  row = { ok: true, stats: { current: 0 } }; await alignSlot(ctx, 'Mem1.CHAN1'); assert.equal(refreshed, 2, 'delta=0 要重測');
+  row = { ok: true, stats: { current: 1e-20 } }; await alignSlot(ctx, 'Mem1.CHAN1'); assert.equal(refreshed, 3, '浮點吸收的 delta 要重測');
+}
+// measure.refresh 指令實際觸發重測。
+{
+  const store = createStore();
+  let runs = 0;
+  createMeasure({ store, bridge: { job: async () => { runs++; return { gen: 7, revision: runs, results: [{ ok: true }] }; } } }, { delay: 1 });
+  store.set({ file: { gen: 7 } }); store.set({ measurements: [{ id: 1, channel: 'CHAN1', name: 'Vmax' }] });
+  store.command('measure.refresh'); await new Promise(r => setTimeout(r, 25));
+  assert.equal(runs, 1);
+}
+// 最小 DOM：刪衍生通道標記解碼過期；fftpane dispose 解除 opening 監聽。
+{
+  const made = [];
+  const el = tag => {
+    const e = { tag, children: [], style: {}, dataset: {}, classList: { add() {}, toggle() {} },
+      append(...c) { this.children.push(...c); }, prepend() {}, replaceChildren() {}, setAttribute() {}, addEventListener() {},
+      querySelector: () => el('div'), getContext: () => new Proxy({}, { get: () => () => ({ width: 0 }), set: () => true }) };
+    made.push(e); return e;
+  };
+  globalThis.document = { createElement: el };
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  globalThis.window = {};
+  globalThis.Option = class { constructor(text, value) { Object.assign(this, { text, value }); } };
+  const { mount: mountBar } = await import('./chanbar.js');
+  for (const [used, expected] of [['F1', true], ['CHAN1', undefined]]) {
+    const store = createStore();
+    store.set({ channels: [{ name: 'F1', unit: 'V', derived: true, scale: 1, position: 0 }], decodeResult: { summary: { channels: { scl: used } } } });
+    made.length = 0;
+    mountBar(el('div'), { store, scales, fmt: { fmt: String }, ui: { confirm: async () => true, showError: assert.fail }, bridge: { call: async () => {} } });
+    await made.find(e => e.className === 'chip__remove').onclick();
+    assert.deepEqual(store.get().channels, []);
+    assert.equal(store.get().decodeResult.stale, expected);
+  }
+  const { mount: mountPane } = await import('./fftpane.js');
+  const store = createStore(), on = store.on;
+  let live = 0;
+  store.on = (keys, fn) => { const off = on(keys, fn); if (keys?.[0] !== 'opening') return off; live++; return () => { live--; off(); }; };
+  const pane = mountPane(el('div'), { store, bridge: {}, ui: {} });
+  const mounted = live;
+  pane.dispose();
+  assert.ok(mounted > 0); assert.equal(live, 0, 'opening 監聽已解除');
+  delete globalThis.document; delete globalThis.window; delete globalThis.Option; delete globalThis.ResizeObserver;
 }
 console.log('slot self-check OK');
