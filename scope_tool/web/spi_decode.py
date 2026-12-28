@@ -68,7 +68,7 @@ def run(edges: dict[str, Edges], *, t1: float | None = None, max_frames: int = 1
     count = 0
     halted = False
     for a, b, first, last, no_cs, cut in spans:
-        st = sample[(sample >= a) & (sample <= b if no_cs or last else sample < b)]
+        st = sample[np.searchsorted(sample, a):np.searchsorted(sample, b, 'right' if no_cs or last else 'left')]
         if no_cs and not len(st):
             continue
         f = frame(float(st[0]) if no_cs else a, 'txn')
@@ -132,9 +132,9 @@ def run(edges: dict[str, Edges], *, t1: float | None = None, max_frames: int = 1
     if 'cs' in edges:
         inside = np.zeros(len(ct), dtype=bool)
         for a, b, _, last, _, _ in spans:
-            inside |= (ct >= a) & ((ct <= b) if last else (ct < b))
+            inside[np.searchsorted(ct, a):np.searchsorted(ct, b, 'right' if last else 'left')] = True
         for g0, g1 in cs.unknown:
-            inside |= (ct >= g0) & (ct < g1)
+            inside[np.searchsorted(ct, g0):np.searchsorted(ct, g1)] = True
         outside = int(np.sum(~inside))
         if outside:
             warnings.append(f'CS 外時脈 {outside} 個')
