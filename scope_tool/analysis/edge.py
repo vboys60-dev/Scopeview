@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from scope_tool.analysis.memo import once
 from scope_tool.contracts import ScopeError
 
 
@@ -23,6 +24,7 @@ class Edge(NamedTuple):
     b: int        # 邊緣結束後第一個在新狀態的取樣點
 
 
+@once
 def edges(t: np.ndarray, v: np.ndarray, lo: float, mid: float, hi: float) -> list[Edge]:
     state = np.where(v < lo, 0, np.where(v > hi, 2, 1)).astype(np.int8)
     idx = np.flatnonzero(state != 1)

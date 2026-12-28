@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from scope_tool.analysis.memo import shared
 from scope_tool.analysis.measure import DUAL, INTERVAL, MEASUREMENTS, SLOPED, THRESHOLDS, measure_event, measure2, stats as _stats, unit_of, current_index
 from scope_tool.analysis.measure_marks import marks
 from scope_tool.analysis.measure_extra import EXTRA, measure_extra, delta_time
@@ -44,6 +45,21 @@ class MeasureMixin:
 
         def work() -> dict:
             by = {w.channel: w for w in waves}
+            cuts, displayed = {}, {}
+
+            def cut(ch: str, display: bool = False) -> tuple[np.ndarray, np.ndarray, bool]:
+                if ch not in cuts:
+                    t, v = self._cut(by[ch], rng, dx)
+                    register(t, v)
+                    cuts[ch] = t, v, bool(len(t) and np.isfinite(v).any())
+                t, v, valid = cuts[ch]
+                if display:
+                    if ch not in displayed:
+                        displayed[ch] = t + dx.get(ch, 0)
+                        register(displayed[ch])
+                    t = displayed[ch]
+                return t, v, valid
+
             out = []
             for e in entries:
                 ch, name, rising = e["channel"], e["name"], bool(e.get("rising", True))
@@ -67,8 +83,8 @@ class MeasureMixin:
                 if w is None or (dual and ch2 not in by):
                     row["reason"] = "來源通道已刪除"
                 else:
-                    t, v = self._cut(w, rng, dx)
-                    if not len(t) or not np.isfinite(v).any():
+                    t, v, valid = cut(ch)
+                    if not valid:
                         row["reason"] = ("來源 1：" if dual else "") + "所選範圍內沒有資料"
                     else:
                         try:
@@ -77,13 +93,14 @@ class MeasureMixin:
                             ref = 0.0 if start <= 0 <= end else (start + end) / 2
                             if dual:
                                 # _cut 保留來源時間（供 FFT）；配對前加各自 dx 換成顯示時間。
-                                t2, v2 = self._cut(by[ch2], rng, dx)
-                                if not len(t2) or not np.isfinite(v2).any():
+                                t2, v2, valid2 = cut(ch2, True)
+                                if not valid2:
                                     raise ScopeError("來源 2：所選範圍內沒有資料")
+                                td, _, _ = cut(ch, True)
                                 if name == "Delta Time":
-                                    values = delta_time(t + dx.get(ch, 0), v, t2 + dx.get(ch2, 0), v2, pct, rising, e.get("rising2", rising), e.get("edge_num", 1), e.get("edge_num2", 1), e.get("edge_level", "middle"), e.get("edge_level2", "middle"))
+                                    values = delta_time(td, v, t2, v2, pct, rising, e.get("rising2", rising), e.get("edge_num", 1), e.get("edge_num2", 1), e.get("edge_level", "middle"), e.get("edge_level2", "middle"))
                                 else:
-                                    values = measure2(name, t + dx.get(ch, 0), v, t2 + dx.get(ch2, 0), v2,
+                                    values = measure2(name, td, v, t2, v2,
                                                   pct, rising, e.get("rising2", rising))
                             elif name in EXTRA:
                                 values = measure_extra(name, t, v, pct)
@@ -102,8 +119,8 @@ class MeasureMixin:
                                 if not dual and getattr(values, "at", None) is not None:
                                     tracked_values = values.view(type(values))
                                     tracked_values.at = values.at - d
-                                pts = marks(name, t + d if dual else t, v, pct, tracked_values, i, rising, e.get("mode", "full"), ref if dual else ref-d,
-                                            t2 + dx.get(ch2, 0) if dual else None, v2 if dual else None, e.get("rising2", rising),
+                                pts = marks(name, td if dual else t, v, pct, tracked_values, i, rising, e.get("mode", "full"), ref if dual else ref-d,
+                                            t2 if dual else None, v2 if dual else None, e.get("rising2", rising),
                                             e.get("edge_num", 1), e.get("edge_num2", 1), e.get("edge_level", "middle"), e.get("edge_level2", "middle"))
                                 if pts is not None:
                                     row["marks"] = [[float(x), float(y), c] for group, c in zip(pts, (ch, ch2)) for x, y in group] if dual else [[float(x+d), float(y), ch] for x, y in pts]
@@ -122,7 +139,8 @@ class MeasureMixin:
             return _clean({"gen": gen, "revision": rev,
                            "results": [{k: v for k, v in r.items() if k != "_label"} for r in out]})
 
-        return work()
+        with shared() as register:
+            return work()
 
 
 if __name__ == "__main__":

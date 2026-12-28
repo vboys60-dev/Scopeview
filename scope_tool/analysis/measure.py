@@ -11,6 +11,7 @@ import math
 import numpy as np
 
 from scope_tool.analysis import edge
+from scope_tool.analysis.memo import once
 from scope_tool.analysis.rms import rms_ac, rms_dc
 from scope_tool.contracts import ScopeError
 
@@ -38,6 +39,7 @@ THRESHOLDS = {"10/50/90 %": (10.0, 50.0, 90.0), "20/50/80 %": (20.0, 50.0, 80.0)
 STAT_COLUMNS = ("目前", "平均", "最小", "最大", "範圍", "標準差", "次數")
 
 
+@once
 def validate(t: np.ndarray, v: np.ndarray) -> None:
     if not (np.issubdtype(t.dtype, np.floating) and np.issubdtype(v.dtype, np.floating)):
         raise ScopeError("時間與電壓資料必須使用浮點型別。")
@@ -60,6 +62,7 @@ def uniform_dt(t: np.ndarray) -> float:
     return dt
 
 
+@once
 def levels(v: np.ndarray) -> tuple[float, float, float, float]:
     """回傳 (vmin, vmax, top, base)。格內代表值手冊未載明，保留格內平均。"""
     vmin, vmax = float(v.min()), float(v.max())
