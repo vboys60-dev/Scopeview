@@ -124,6 +124,20 @@ def pattern_counterexample() -> None:
     assert [f['kind'] for f in r['frames']] == ['target_reset']
 
 
+def pattern_followup() -> None:
+    for kind in ('target_reset', 'hdr_exit'):
+        b = getattr(Bus(), kind)()
+        begin = b.now
+        b.start().header(0x7e, od=True).rstart().header(8).byte_w(0xa5).byte_w(0x11).stop()
+        fs = run(b)['frames']
+        assert [f['kind'] for f in fs] == [kind, 'private_write'], fs
+        f = fs[-1]
+        assert f['status'] == 'ok' and f['start'] == 'S' and f['addr'] == 8
+        assert abs(f['t0'] - begin) <= 2e-9
+        assert [(x['kind'], x['value']) for x in f['fields']] == [
+            ('addr', 0xfc), ('addr', 0x10), ('data', 0xa5), ('data', 0x11)]
+
+
 def mutations() -> None:
     hand_vectors()
     pattern_counterexample()
@@ -149,6 +163,7 @@ def mutations() -> None:
 
 
 if __name__ == '__main__':
+    pattern_followup()
     if '--mutations' in sys.argv:
         mutations()
     else:

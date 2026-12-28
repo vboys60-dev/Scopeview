@@ -9,7 +9,7 @@ import zlib
 from time import perf_counter
 import numpy as np
 from scope_tool.web import logic, usbpd_decode as dec, usbpd_synth as syn
-from scope_tool.web.usbpd_fields import ORDERED
+from scope_tool.web.usbpd_fields import DATA_CODES, EOP, ORDERED
 
 # 41 01 2D 5C BC DF：低 nibble 先；每個 5b 字面值再由右至左送出。
 NIBBLES = '1 4 1 0 D 2 C 5 C B F D'
@@ -92,6 +92,44 @@ def vectors() -> None:
     assert 'bad_eop' in decode(syn.bus([p[:110]]))['frames'][0]['reasons']
 
 
+def boundaries() -> None:
+    for sop in ('SOP', 'Hard Reset', 'Cable Reset'):
+        codes = syn.symbols(0x0141) if sop == 'SOP' else list(next(k for k, v in ORDERED.items() if v == sop))
+        wave = syn.bus([syn.packet(codes)])
+        finish, _, level = wave['trans'][-1]
+        wave['trans'].append((finish + 1.6 / 300000, 'cc', level ^ 1))
+        for rate in (None, 300000):
+            r = decode(wave, rate); invariants(r)
+            f = r['frames'][0]
+            assert f['status'] == 'ok' and 'sampler' not in f['reasons'], f
+            assert abs(f['t1'] - finish) < 1e-7
+            if sop == 'SOP':
+                assert f['t1'] == next(x['t1'] for x in f['fields'] if x['kind'] == 'eop')
+    # Unchunked 長度含兩位元組擴充標頭；Chunked 的 Data Size 是總訊息長度。
+    for chunked in (False, True):
+        ext = (0x8000 | 100) if chunked else 5
+        payload = ext.to_bytes(2, 'little') + (b'abcde' if not chunked else b'ab')
+        raw = (0x9141).to_bytes(2, 'little') + payload
+        raw += zlib.crc32(raw).to_bytes(4, 'little')
+        codes = list(next(k for k, v in ORDERED.items() if v == 'SOP'))
+        codes += [DATA_CODES[n] for b in raw for n in (b & 15, b >> 4)] + [EOP]
+        r = decode(syn.bus([syn.packet(codes)])); invariants(r)
+        f = r['frames'][0]
+        assert f['kind'] == 'extended' and f['status'] == 'ok', f
+        assert next(x['value'] for x in f['fields'] if x['kind'] == 'crc') == int.from_bytes(raw[-4:], 'little')
+    packet = syn.packet(syn.symbols(0x0141))
+    for rate in (60000, 1200000):
+        r = decode(syn.bus([packet, packet], bitrate=rate, gap=4), rate); invariants(r)
+        assert len(r['frames']) == 2 and all(f['status'] == 'ok' for f in r['frames']), r['frames']
+    wave = syn.bus([packet, packet])
+    t, v = syn.render(wave)
+    ed, _, _, err = logic.prepare(t, {'cc': v}, {'cc': None}, require_edges=True)
+    assert err is None
+    end = (8 + len(packet) + 2) / 300000
+    r = dec.run(ed, t1=end, bitrate=300000); invariants(r)
+    assert len(r['frames']) == 1 and r['frames'][0]['status'] == 'ok'
+
+
 def api_and_performance() -> None:
     from scope_tool.web.analysis_api import Analysis
     with tempfile.TemporaryDirectory() as d:
@@ -119,14 +157,18 @@ def mutations() -> None:
                ('nibble 順序', 'nibbles[j] | (nibbles[j+1] << 4)', '(nibbles[j] << 4) | nibbles[j+1]'),
                ('CRC 位元組順序', "int.from_bytes(raw[offset:needed], 'little')", "int.from_bytes(raw[offset:needed], 'big')"),
                ('BMC 門檻', '.75 * ui', '.5 * ui'),
-               ('UI 跟隨', 'ui = .9 * ui + .1 * duration', 'ui = 1 / 300000')]
+               ('UI 跟隨', 'ui = .9 * ui + .1 * duration', 'ui = 1 / 300000'),
+               ('EOP 後取樣', 'failed and eop_pos is None', 'failed'),
+               ('Extended 分塊', 'if not ext & 0x8000:', 'if ext & 0x8000:'),
+               ('截止邊沿', ' & (e.time <= end)', ''),
+               ('自訂位元率分組', '3 / (rate or 300000)', '3 / 300000')]
     for name, before, after in changes:
         assert before in source
         m = types.ModuleType('scope_tool.web._usbpd_mutation')
         exec(compile(source.replace(before, after), '<USB PD 變異>', 'exec'), m.__dict__)
         dec = m
         try:
-            vectors()
+            vectors(); boundaries()
         except (AssertionError, IndexError, ValueError, StopIteration):
             print(f'變異已抓到：{name}')
         else:
@@ -136,6 +178,6 @@ def mutations() -> None:
 
 
 if __name__ == '__main__':
-    references(); vectors(); api_and_performance()
+    references(); vectors(); boundaries(); api_and_performance()
     if '--mutations' in sys.argv: mutations()
     print('web.usbpd_check self-check OK')

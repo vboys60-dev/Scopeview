@@ -10,7 +10,7 @@ import numpy as np
 from scope_tool.web import espi_decode as dec
 from scope_tool.web.espi_table import crc8, command
 from scope_tool.web.espi_synth import bus, edges, fixture
-from scope_tool.web.logic import prepare
+from scope_tool.web.logic import prepare, to_edges
 
 
 def check(module: types.ModuleType = dec) -> None:
@@ -65,6 +65,43 @@ def check(module: types.ModuleType = dec) -> None:
     assert module.run(edges(b), t1=12e-6)['truncated']
 
 
+def unknown_checks(module: types.ModuleType = dec) -> None:
+    b = bus([0x25], [8,15,3])
+    combined = dict(b, trans=b['trans'] + [(t+b['end']+3e-6, k, v) for t,k,v in b['trans']], end=2*b['end']+3e-6)
+    for fault in ('clk_nan', 'clk_value', 'clk_unknown', 'cs_nan', 'cs_resync'):
+        e = edges(combined)
+        lane = 'clk' if fault.startswith('clk') else 'cs'
+        cutoff, resume = 5e-6, 7e-6
+        if fault.endswith('nan'):
+            t = np.arange(0, combined['end'], 1e-8)
+            ix = np.searchsorted(e[lane].time, t, side='right') - 1
+            v = e[lane].value[ix].astype(float)
+            v[(t >= cutoff) & (t < resume)] = np.nan
+            e[lane] = to_edges(t, v, .3, .7)
+            assert any(e[lane].value < 0) and e[lane].unknown
+        elif fault == 'cs_resync':
+            cs = e['cs']; i = np.searchsorted(cs.time, resume)
+            e['cs'] = cs._replace(time=np.insert(cs.time, i, resume), value=np.insert(cs.value, i, 0),
+                                    resync=np.insert(cs.resync, i, True))
+            cutoff = resume
+        elif fault == 'clk_value':
+            clk = e['clk']; i = np.searchsorted(clk.time, cutoff)
+            e['clk'] = clk._replace(time=np.insert(clk.time, i, cutoff), value=np.insert(clk.value, i, -1),
+                                      resync=np.insert(clk.resync, i, False))
+        else:
+            e['clk'] = e['clk']._replace(unknown=[(cutoff, resume)])
+        r = module.run(e, t1=combined['end'])
+        f = r['frames'][0]
+        assert r['truncated'] and 'truncated' in f['reasons'], (fault, f)
+        assert f['t1'] <= cutoff + 1e-8
+        assert all(x['t1'] < cutoff + 1e-8 for x in f['fields'])
+        assert not any(x['kind'] in ('resp', 'status') for x in f['fields'])
+        assert all('truncated' in x['reasons'] for x in r['frames'][:-1]), fault
+        good = r['frames'][-1]
+        assert good['status'] == 'ok' and good['fields'][0]['value'] == 0x25, (fault, good)
+        assert [x['value'] for x in good['fields'] if x['kind'] == 'status'] == [15,3]
+
+
 def integration() -> None:
     from scope_tool.web.analysis_api import Analysis
     with TemporaryDirectory() as d:
@@ -95,7 +132,9 @@ def mutations() -> None:
     source = Path(dec.__file__).read_text(encoding='utf-8')
     for old, new in [("not halt", "not truncated"), ("pos += 2", "pos += 1"), ("clk.value == 1", "clk.value == 0"),
                      ("response[-3] | response[-2] << 8", "response[-2] | response[-3] << 8"),
-                     ("crc8(response[:-1])", "crc8([15, 15] + response[:-1])")]:
+                     ("crc8(response[:-1])", "crc8([15, 15] + response[:-1])"),
+                     ("if gaps:", "if False:"), ("value < 0))", "False))"),
+                     ("bool(resync)", "False"), ("if resync and start is not None:", "if False:")]:
         assert old in source
         mutant = types.ModuleType('mutant')
         exec(compile(source.replace(old, new), str(dec.__file__), 'exec'), mutant.__dict__)
@@ -113,6 +152,7 @@ def mutations() -> None:
                 assert 'reserved_bit' in mutant.run(edges(b), t1=b['end'])['frames'][0]['reasons']
             else:
                 check(mutant)
+                unknown_checks(mutant)
         except AssertionError:
             continue
         raise AssertionError(f'變異未被偵測：{old}')
@@ -131,6 +171,7 @@ if __name__ == '__main__':
     assert [crc8(x) for x in (b'123456789', bytes.fromhex('25'), bytes.fromhex('21 00 04'), bytes.fromhex('08 0F 03'))] == [0xf4,0xfb,0x34,0x9b]
     assert command([0x42])[0] == '' and command([0x40])[1] == 4
     check()
+    unknown_checks()
     integration()
     performance()
     if '--mutations' in sys.argv:

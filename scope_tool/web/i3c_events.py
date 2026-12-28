@@ -56,6 +56,8 @@ def events(scl: Edges, sda: Edges, end: float) -> Iterator[tuple]:
                     while j < len(times) and lines[j] == 1 and not sync[j] and vals[j] >= 0:
                         tail.append((float(times[j]), int(vals[j])))
                         j += 1
+                        if tail[-1][1] == 1:
+                            break
                     stop = next((t for t, v in tail if v == 1), None)
                     sr = any(v == 0 for _, v in tail)
                     finish = stop if stop is not None else (float(times[j]) if j < len(times) else end)
