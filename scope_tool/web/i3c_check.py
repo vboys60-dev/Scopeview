@@ -125,6 +125,13 @@ def pattern_counterexample() -> None:
 
 
 def pattern_followup() -> None:
+    # 實機 HDR 資料也有類似 Sr 的下降緣，但不到一個位址就又出現控制條件。
+    fs = run(Bus().pattern(4, sr=True, stop=False).bit(0).stop())['frames']
+    assert [f['kind'] for f in fs] == ['pattern', 'partial'], fs
+    assert fs[0]['t1'] == fs[1]['t0']
+    fs = run(Bus().pattern(4, sr=True, stop=False).header(8).byte_w(0xa5).stop())['frames']
+    assert [f['kind'] for f in fs] == ['pattern', 'private_write']
+    assert fs[0]['t1'] == fs[1]['t0'] and fs[1]['addr'] == 8
     for kind in ('target_reset', 'hdr_exit'):
         b = getattr(Bus(), kind)()
         begin = b.now
@@ -136,6 +143,39 @@ def pattern_followup() -> None:
         assert abs(f['t0'] - begin) <= 2e-9
         assert [(x['kind'], x['value']) for x in f['fields']] == [
             ('addr', 0xfc), ('addr', 0x10), ('data', 0xa5), ('data', 0x11)]
+
+
+def low_resync() -> None:
+    b = Bus().target_reset().start().header(8).byte_w(0xa5).stop()
+    t, c, d = b.render(noise=0, tr=0)
+    for start in (1150, 1470):  # 後者只剩兩次下降，重新同步時須記住 SDA 已高。
+        for line in ('擷取起點', 'scl', 'sda'):
+            if line == '擷取起點':
+                waves = t[start:], c[start:], d[start:]
+            else:
+                waves = t, c.copy(), d.copy()
+                waves[1 if line == 'scl' else 2][start - 20:start] = np.nan
+            r = dec.decode_waveforms(*waves)
+            f = r['frames'][0]
+            assert t[start] == f['t0'] <= f['t1'], (line, [(x['t0'], x['t1']) for x in r['frames']])
+            assert f['kind'] == 'pattern' and check_result(r)['frames'][-1]['addr'] == 8
+
+
+def random_edges() -> None:
+    from scope_tool.web import i2c_decode
+    rng = np.random.default_rng(507)
+    t = np.arange(1024) * 1e-9
+    for _ in range(64):
+        levels = rng.choice([0., 1.8, np.nan], size=(2, 128), p=[.5, .45, .05])
+        c, d = np.repeat(levels, 8, axis=1)
+        limit = int(rng.integers(1, 20))
+        for decoder in (dec, i2c_decode):
+            r = decoder.decode_waveforms(t, c, d, max_frames=limit)
+            assert r['ok'] and len(r['frames']) <= limit
+            last = t[0]
+            for f in r['frames']:
+                assert last <= f['t0'] <= f['t1'] <= t[-1], (last, f)
+                last = f['t1']
 
 
 def mutations() -> None:
@@ -163,6 +203,8 @@ def mutations() -> None:
 
 
 if __name__ == '__main__':
+    low_resync()
+    random_edges()
     pattern_followup()
     if '--mutations' in sys.argv:
         mutations()

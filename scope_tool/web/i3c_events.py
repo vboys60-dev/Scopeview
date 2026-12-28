@@ -10,6 +10,19 @@ from scope_tool.web.logic import Edges
 SKEW = 2e-9
 
 
+def _interrupted(i: int, lines: np.ndarray, vals: np.ndarray, sync: np.ndarray) -> bool:
+    """HDR 資料也可能像 Sr；位址八位尚未收完又遇 S／P 時，不將它拆為新交易。"""
+    high, bits = True, 0
+    while i < len(lines) and not sync[i] and vals[i] >= 0 and bits < 8:
+        if lines[i] == 0:
+            high = vals[i] == 1
+            bits += int(high)
+        elif high:
+            return True
+        i += 1
+    return False
+
+
 def events(scl: Edges, sda: Edges, end: float) -> Iterator[tuple]:
     """產生 bit／start／stop／low／gap／pattern／ambiguous 事件。"""
     times = np.r_[scl.time, sda.time]
@@ -43,6 +56,8 @@ def events(scl: Edges, sda: Edges, end: float) -> Iterator[tuple]:
             else:
                 d = val
             k = n = 0
+            if c == 0:
+                low_start, setup = tm, d == 1
             continue
         if line == 0:
             c = val
@@ -60,6 +75,10 @@ def events(scl: Edges, sda: Edges, end: float) -> Iterator[tuple]:
                             break
                     stop = next((t for t, v in tail if v == 1), None)
                     sr = any(v == 0 for _, v in tail)
+                    if sr and stop is None and not _interrupted(j, lines, vals, sync):
+                        # 保留下降緣交給下一輪發出 start，樣式也截止於同一時間。
+                        j = i
+                        tail.clear()
                     finish = stop if stop is not None else (float(times[j]) if j < len(times) else end)
                     yield ('pattern', low_start, finish, k, n, d, sr, stop is not None, False)
                     if tail:

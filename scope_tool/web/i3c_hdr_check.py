@@ -96,6 +96,26 @@ def vectors() -> None:
     assert not f['fields'] and '未解碼' in f['label']
 
 
+def address_cut() -> None:
+    words = [(1, 0x1210), (2, 0x1234)] + [(3, 0x1234)] * 11
+    targets = [(0x0123456789AB, 6, 0x44)]
+    r = run(Bus().hdr_ddr(words).entdaa(targets), max_fields=9)
+    assert r['truncated'] and not r['addresses'], (r['t1'], r['addresses'])
+    # 截點之前已指派，截點之後才重設或觀察到另一個位址。
+    b = Bus().entdaa(targets).hdr_ddr(words).ccc(6).start().header(9).stop()
+    r = run(b, max_fields=14)
+    assert r['truncated'] and [a['da'] for a in r['addresses']] == [8], r['addresses']
+    a = r['addresses'][0]
+    assert a['t_from'] <= r['t1'] and a['t_to'] is None and a['note'] is None
+    b = Bus().start().header(9).stop().hdr_ddr(words).start().header(10).stop()
+    r = run(b, max_fields=9)
+    assert [a['da'] for a in r['addresses']] == [9], r['addresses']
+    # RSTDAA 前後的同號觀察紀錄分屬不同區間，僅第一次在截點內。
+    b = Bus().start().header(9).stop().ccc(6).hdr_ddr(words).start().header(9).stop()
+    r = run(b, max_fields=9)
+    assert len(r['addresses']) == 1 and r['addresses'][0]['note'] == 'RSTDAA', r['addresses']
+
+
 def mutations() -> None:
     parity, crc, words = i3c_hdr.parity, i3c_hdr.crc5, i3c_hdr.words
     variants = [
@@ -120,6 +140,7 @@ def mutations() -> None:
 
 
 if __name__ == '__main__':
+    address_cut()
     vectors()
     if '--mutations' in sys.argv:
         mutations()

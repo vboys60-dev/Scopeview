@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 import numpy as np
 from scope_tool.web import logic, can_decode
-from scope_tool.web.can_synth import can_frame, fd_bus, fd_frame, render
+from scope_tool.web.can_synth import can_bus, can_frame, fd_bus, fd_frame, render
 from scope_tool.web.can_check import invariants
 
 # 手寫欄位：SOF、ID 123、RRS/IDE/FDF/res、BRS/ESI、DLC 1、資料 A5。
@@ -96,6 +96,24 @@ def vectors() -> None:
     print('FD 解碼向量與混排：OK')
 
 
+def sof_gaps() -> None:
+    frames = [can_frame(addr, [0x12]) for addr in (0x321, 0x123, 0x456)]
+    t, clean = render(can_bus(frames), fs=500000 * 20)
+    sof = (11 + len(frames[0]) + 3) * 20
+    rng = np.random.default_rng(507)
+    for offset, width in [(52, 10), *rng.integers([1, 1], [60, 20], size=(32, 2))]:
+        v = clean.copy()
+        v[sof + offset:sof + offset + width] = np.nan
+        edge = logic.to_edges(t, v, .5, 1.5)
+        r = can_decode.run({'can': edge}, t1=t[-1])
+        fs = r['frames']
+        good = [f['addr'] for f in fs if f['status'] == 'ok']
+        assert len(fs) < 10 and good and good[0] == 0x321 and good[-1] == 0x456, (offset, width, len(fs), good)
+        if offset == 52 and width == 10:
+            assert good == [0x321, 0x456] and 'unknown_bit' in fs[1]['reasons']
+        invariants(r)
+
+
 def mutations() -> None:
     """改壞解碼器本身（monkeypatch），各自必須讓 vectors() 失敗。"""
     from scope_tool.web import can_fd, can_fields
@@ -146,6 +164,7 @@ if __name__ == '__main__':
     if '--legacy' in sys.argv:
         assert 'fd_unsupported' in decode(fd_frame(0x123, [0xa5], dlc=1), data_bitrate=None)['frames'][0]['reasons']
     elif '--references' not in sys.argv:
+        sof_gaps()
         vectors()
         if '--mutations' in sys.argv:
             mutations()

@@ -176,6 +176,10 @@ def _decode(b: Bus, ts: float, fd: tuple[float, float] | None = None) -> tuple[d
                 x['t1'] = min(x['t1'], s.t)
         else:
             reason(f, s.code, 'error')
+            if s.code == 'unknown_bit':
+                # 框止於未知位元起點，搜尋則要越過仍涵蓋該點的顯性段。
+                i = np.searchsorted(b.ds, s.t, 'right') - 1
+                t_next = max(s.t, float(b.de[i]))
     if rd.timing:
         reason(f, 'timing', 'warn')
     return f, rd.wire, mode, t_next
@@ -215,7 +219,9 @@ def run(edges: dict[str, Edges], *, t1: float | None = None, max_frames: int = 1
                 t, mode = float(b.de[i]), 'idle'
                 continue
             fd = (1 / o['data_bitrate'], o['data_sample_point'] / 100) if o['data_bitrate'] else None
-            f, w, mode, t = _decode(b, float(b.ds[i]), fd)
+            f, w, mode, t_next = _decode(b, float(b.ds[i]), fd)
+            # _hunt 只選終點大於 t 的段；即使解碼未推進也不會重找同一個 SOF。
+            t = t_next if t_next > t else float(b.de[i])
             found.append((f, w))
         for f, w in found:
             if len(items) >= max_frames or count + len(f['fields']) > max_fields:
