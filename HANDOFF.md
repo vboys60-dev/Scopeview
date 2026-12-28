@@ -406,6 +406,6 @@
   - **W2-F 前端傳輸**：`bridge.js` 去重表分離在途與已完成項、多等待者共用結果；`tab_capture.js`／`tab_screenshot.js` 依 `scope_tool_recovered` 提示原資料夾失敗改存暫存目錄。
   - **W2-G 量測記憶體與 S2P**：`memo.py`／`edge.py`／`analysis_measure.py` 邊緣快取限制最近 2 組 LRU，4×10M 峰值比由 139.5% 降至 ~98%（單通道 8 項加速維持 7.5×）；`touchstone.py` 註解容錯非 UTF-8（`errors="replace"`）。
   - **W2-H CI 發布**：`.github/workflows/build.yml` 兩平台改唯讀建置上傳 artifact，拆出獨立 `release` job 獨有 `contents: write`；全部 14 處 `uses:` 鎖定 40 字元 SHA；成品檢查補 `pyvisa_py`、`zeroconf`。
-- **驗收**：本機隔離全套 113 項離線自檢 0 失敗（54 秒）；GitHub Actions 測試分支 `ci-test/dual-review-fixes` 已觸發試跑（Run #52336429834）。
+- **驗收**：本機隔離全套 113 項離線自檢 0 失敗（54 秒）；GitHub Actions 測試分支 `ci-test/dual-review-fixes`（`455e731`）Run #52336429834 之 Windows `check` 與 `build-win` 已全數 **success**，`build-mac` 排隊中，`release` 未誤觸發。
 
-**下一步**：確認 CI Run #52336429834 全綠後併回 `main` 並決定是否打 tag 發布；P1 #4／#8 與 W2-E 儀器路徑待安排 InfiniiVision 與 Infiniium 上機覆驗；若要同步改 `contracts.py:224` 文件需先取得授權。
+**下一步**：待 Run #52336429834 的 `build-mac` 完成後併回 `main`、刪遠端 `ci-test/dual-review-fixes` 並清理 8 個已合併的暫存 worktree（`fix1-*`、`fix2-*`），再決定是否打 tag 發布；請手動將本機 `~/.scope_tool.json` 的截圖設定改回常用值；P1 #4／#8 與 W2-E 儀器路徑待安排 InfiniiVision 與 Infiniium 上機覆驗；若要同步改 `contracts.py:224` 文件需先取得授權。
