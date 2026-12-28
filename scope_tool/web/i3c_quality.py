@@ -39,8 +39,11 @@ def memory_worker(repeats: int) -> None:
         result = decode_waveforms(*waves)
         assert result['ok'] and len(result['frames'][0]['fields']) == 20_002
         del result
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    print(f'{rss / (1024 ** 2 if sys.platform == "darwin" else 1024):.1f}')
+    if resource is None:
+        print('N/A (Windows)')
+    else:
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        print(f'{rss / (1024 ** 2 if sys.platform == "darwin" else 1024):.1f}')
 
 
 def quality_vectors(heavy: bool = True) -> list[str]:
@@ -168,14 +171,11 @@ def quality_vectors(heavy: bool = True) -> list[str]:
     print(f'10M×2 / 20,000 bytes: {elapsed:.3f} s; {platform.platform()}; {chip or platform.machine()}')
     passed.append('38')
     del waves, r
-    if resource is not None:
-        for repeats in (1, 5):
-            proc = subprocess.run([sys.executable, '-B', '-m', 'scope_tool.web.i3c_quality', '--memory', str(repeats)],
-                                  capture_output=True, text=True, check=True)
-            print(f'峰值 RSS（獨立子程序，{repeats} 次解碼）: {proc.stdout.strip()} MiB')
-        passed.append('40')
-    else:
-        print('峰值 RSS：Windows 無 resource 模組，略過')
+    for repeats in (1, 5):
+        proc = subprocess.run([sys.executable, '-B', '-m', 'scope_tool.web.i3c_quality', '--memory', str(repeats)],
+                              capture_output=True, text=True, check=True)
+        print(f'峰值 RSS（獨立子程序，{repeats} 次解碼）: {proc.stdout.strip()} MiB')
+    passed.append('40')
     return passed
 
 
