@@ -359,7 +359,7 @@
 
 ## 接手點（2026-12-28）：三方跨模型深度審查（Gemini Neon High × Codex Sol High × Claude Code Opus High）
 
-**現況**：基準 HEAD `e3ea600`，三方一致判定**無 P0**；確認 8 項 P1 Bug、10 項 P2 Bug 與 6 項高 ROI 優化，以及 4 項排除／設計定案。**P1 #1–#8 已於 2026-12-28 全部完成並合併至 `vboys60-dev/scope-gui`**（4 張並行工作單：A/B/C 由 Codex `gpt-6.1-sol` medium 編碼、D 由 Claude `sonnet` high 編碼；A–D 全數由 Claude `opus` high 審查 PASS；Python 全套自檢、`--mutations`、`e2e_check`、`selfcheck_node.js`、`browser_check` 全過）。
+**現況**：基準 HEAD `e3ea600`，三方一致判定**無 P0**；確認 8 項 P1 Bug、13 項 P2 Bug（實測核對後 12 項修復、1 項排除）與 6 項高 ROI 優化，以及 4 項排除／設計定案。**P1 #1–#8 與 P2（12 項）已於 2026-12-28 全部完成並合併至 `vboys60-dev/scope-gui`**（皆由 Claude `opus` high 逐單審查 PASS，Python 全套自檢、`--mutations`、`e2e_check`、`selfcheck_node.js`、`browser_check` 與實機 demo H5 比對全過）。
 
 **三方共識 P1 必修 Bug（#1–#8 已全部修復）**
 1. **CSV 匯出精度不足致重開無法做 FFT／濾波**（`storage/csv_export.py`）：時間欄改用 `guard=5`（電壓欄維持 `guard=2`）；12 檔實機 H5 匯出重開全數通過 `uniform_dt()`；舊 CSV 本次不做相容。
@@ -371,12 +371,12 @@
 7. **H5 `XReference` 遺失與無 `preamble` 檔寫出讀不回**（`storage/writer.py`、`reader.py`）：`XOrg` 併入 `-x_reference*x_increment`、無 preamble 且點數 >1 時寫出 `NumPoints/XInc/XOrg`、`YReference` 改 `.get(..., 0.0)`。
 8. **Infiniium 舊錯誤佇列阻斷後續操作 ＋ `channels()` 漏包 `*CLS` 例外**（`instruments/infiniium.py`、`infiniium_check.py`、`base.py`）：截圖與擷取開頭先 `_write_nowait("*CLS")`、失敗後再查佇列（含 Error 273 → `RemoteDesktopError`）；`channels()` 尾段改 `_write_nowait("*CLS")`；自檢搬出降回 197 行；**待真機驗證**。
 
-**P2 邊界／一致性 Bug 摘要**
-- `web/analysis_api.py:153-208`、`analysis_fft.py:46-66`：`remove_channel` 與 FFT 拋 `ScopeError` 未清舊 `_spec`/`_snap`/`_dec`；`math()`/`deembed()` 提交未驗來源物件身分。
-- `slots.js:177-190`：`alignSlot` 失敗或 `delta === 0` 時覆寫 `_snap` 致匯出報 `STALE`（直到下次重測）。
-- `analysis/measure_marks.py:7-19,54-75`：局部視窗提早停止致叢發工作週期少一點、雙來源延遲選錯邊緣。
-- `web/analysis_export.py:61-92`、`analysis_decode.py:128-164`：匯出未使用 `_atomic()`，失敗殘留 0-byte 空檔。
-- 其他：`can_decode.py:99,212`（SOF 硬寫 `0.75 T` 且未驗顯性）、`uart_decode.py:279`（Web 路徑缺取樣不足警告）、`i3c_hdr.py:38-119`（超 `max_fields` 與防禦性 `-1` 位元檢查）、`reader.py:71`（UTF-8 BOM CSV 改 `utf-8-sig`）、`deembed.py:66`（Embed 零增益夾成 `1e-6`）、`pll.py:72-99`（重設 `seg[k]` 晚一拍）、`jobs.py:171`（去重表可能淘汰執行中工作）、`api.py:226-227`（無鎖讀 `_cfg`）、`fftpane.js:159`（漏解除 `opening` 監聽）。
+**P2 邊界／一致性 Bug 摘要（12 項已修復，#9 設計定案排除、#7 `-1` 檢查排除）**
+- **A 後端狀態與匯出**（#1、#4）：`analysis_api.py` 抽共用持鎖 `_forget`／`_add_derived` 供刪通道／換槽／`math`／`deembed` 清除舊 `_spec`/`_snap`/`_dec` 並核對來源物件身分；`analysis_fft.py` 拋 `ScopeError` 時鎖內清 `_spec`；`analysis_export.py`／`analysis_decode.py` 量測／解碼／報告三種匯出皆改用 `_atomic()`（失敗無 0-byte 殘檔）。
+- **B 協定**（#5、#6、#7）：`can_decode.py` SOF 門檻改 `max(.75, b.sp)*T`；`uart_decode.py` 取樣不足警告移入 `run()`（`0 < min_run < 8`）；`i3c_hdr.py` 補 `max_fields` 上限並標 `truncated`（由 `i3c_decode.py` 原地傳入）。
+- **C 核心與工作排程**（#3、#8、#10、#11、#12）：`measure_marks.py` 改用全域邊緣；`reader.py` CSV 改 `utf-8-sig` 支援 UTF-8 BOM；`pll.py` `reset()` 補 `seg[k]=sid`；`jobs.py` 搬出 `jobs_check.py`（降至 230 行）且去重表僅淘汰已完成工作；`api.py` `connect` 鎖內一次讀 `_cfg`（維持 326 行）。
+- **D 前端**（#2、#13 ＋ #1 配套）：`slots.js`／`measure.js` 於 `alignSlot` 未實際改變 `time_offset`（含 `delta=0` 與浮點殘差）或失敗時發新 store command `measure.refresh` 重測；`chanbar.js` 刪通道呼叫 `staleDecode` 標過期；`fftpane.js` `dispose()` 補解除 `opening` 監聽。
+- **排除 #9（`deembed.py` `1e-6` 下限）**：−120 dB 為 `de-embedding實作計畫` 已定案設計。
 
 **三方設計定案（非 Bug）**
 - `Jobs.close()` 逾時跳過 VISA close：已知限制（沿用既有決策）。
@@ -392,4 +392,4 @@
 5. `web/analysis_api.py:213-230`、`fftpane.js:90-99`、`decode_band.js:22-47`：金字塔移出鎖外建置、FFT 重繪零陣列配置、解碼 bit 改二分搜尋。
 6. `analysis/filter.py:32-35`、`.github/workflows/build.yml`：濾波補齊高效 FFT 長度；CI 補 push/PR 觸發並納入 `analysis/*` 與全協定自檢。
 
-**下一步**：待使用者指定後續批次（P2 Bug、Top 6 優化、或將 `vboys60-dev/scope-gui` 併回 `main`；#4/#8 待安排 InfiniiVision 與 Infiniium 上機覆驗；若要同步改 `contracts.py:224` 文件需先取得授權）。
+**下一步**：待使用者指定後續批次（Top 6 優化、或將 `vboys60-dev/scope-gui` 併回 `main`；P1 #4/#8 待安排 InfiniiVision 與 Infiniium 上機覆驗；若要同步改 `contracts.py:224` 文件需先取得授權）。
