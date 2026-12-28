@@ -241,3 +241,11 @@ GitHub 封裝（2026-11-14，使用者「在 github 上封裝 windows 執行檔�
 - 不做：金字塔移出鎖外、解碼 bit 二分搜尋、`jobs.py` 合併（#3 改由前端限制單一在途工作）。
 - 文件 `HANDOFF.md`（含第 278 行過期行數）、`docs/驗證.md`。非 vendor 檔 ≤300 行，不新增 store 鍵與 command。
 - CI 試跑追加授權：L1b `web/i3c_quality.py`（僅容錯 Unix 專屬 `resource` 模組，於 Windows 略過 RSS 子程序量測）。
+
+## 雙審查修復授權（2026-12-28，使用者確認 D1–D4 生效；審查由 Claude Code Opus High 或 Gemini Neon High 依剩餘額度擇一；契約、`contracts.py`、`config.py`、`analysis/measure.py` 不動）
+- Wave 0：`ui/tab_screenshot.py`（僅自檢隔離設定檔）。
+- Wave 1 解凍：`analysis/filter.py`；`storage/{reader,writer,csv_export}.py`，登記新檔 `storage/{reader_check,writer_check}.py`（T5／T4，自檢搬出）；L1b `web/{analysis_export,can_decode,i3c_events,i3c_hdr}.py`；L5 `measure.js`、`results.js`、`report.js`；L8 `web/{analysis_more_check,e2e_check,can_fd_check,i3c_check,i3c_hdr_check,i2c_check}.py`、`measure_more_check.mjs`、`report_check.mjs`。
+- Wave 2 解凍：`instruments/{base,base_check,infiniium,infiniium_check}.py`；`analysis/{memo,edge,touchstone}.py`；L1a `web/{api,jobs,server}.py`（`api.py` 維持 ≤326 行）；L1b `web/{analysis_measure,analysis_dual_check}.py`；L0 `bridge.js`；L2／L3 `tab_screenshot.js`、`tab_capture.js`；L8 `web/{jobs_check,server_http_check}.py`、`l0_check.mjs`、`l2_check.mjs`、`l3_check.mjs`；`.github/workflows/build.yml`（授權推測試分支試跑 CI）。
+- 濾波門檻改為：快速長度須與原補值長度同奇偶；對奇、偶兩種加長補值參考解的誤差皆不得高於舊版；訊號頻率 ≤0.45 fs 時新舊差低通 ≤2e-3、高通 ≤1e-2 峰峰值。取代 Top 6 授權中的舊門檻。
+- 不新增 store 鍵、command、契約欄位與第三方套件；非 vendor 檔 ≤300 行（`api.py` 維持 326）。
+- 文件 `HANDOFF.md`、`docs/驗證.md`、`docs/離線分析功能規格.md` 只由協調者在收尾時改。

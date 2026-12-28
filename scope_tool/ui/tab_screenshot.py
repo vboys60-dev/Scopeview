@@ -203,35 +203,40 @@ def _self_check() -> None:
             self.driver = FakeDriver()
 
     main_window = _FakeMainWindow()
-    tab = ScreenshotTab(main_window)
+    orig_cfg = config.CONFIG_PATH
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config.CONFIG_PATH = Path(tmpdir) / "scope_tool.json"
+            tab = ScreenshotTab(main_window)
+            tab.dir_edit.setText(tmpdir)
+            tab.name_edit.setText("selfcheck")
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tab.dir_edit.setText(tmpdir)
-        tab.name_edit.setText("selfcheck")
+            tab._on_start_clicked()
+            assert not tab.btn_start.isEnabled(), "存圖期間按鈕應該 disable"
 
-        tab._on_start_clicked()
-        assert not tab.btn_start.isEnabled(), "存圖期間按鈕應該 disable"
+            for _ in range(50):
+                if tab.btn_start.isEnabled():
+                    break
+                time.sleep(0.05)
+                app.processEvents()
 
-        for _ in range(50):
-            if tab.btn_start.isEnabled():
-                break
-            time.sleep(0.05)
-            app.processEvents()
+            assert tab.btn_start.isEnabled(), "存圖結束後按鈕應該恢復可按"
+            assert "已存檔" in tab.status_label.text(), tab.status_label.text()
 
-        assert tab.btn_start.isEnabled(), "存圖結束後按鈕應該恢復可按"
-        assert "已存檔" in tab.status_label.text(), tab.status_label.text()
+            files = list(Path(tmpdir).glob("selfcheck_*.png"))
+            assert len(files) == 1, f"應該產生一個 PNG 檔：{files}"
+            assert files[0].exists() and files[0].stat().st_size > 0
+            assert config.CONFIG_PATH.exists(), "自檢設定應寫入暫存路徑"
 
-        files = list(Path(tmpdir).glob("selfcheck_*.png"))
-        assert len(files) == 1, f"應該產生一個 PNG 檔：{files}"
-        assert files[0].exists() and files[0].stat().st_size > 0
+            assert tab.preview_label.pixmap() is not None
+            assert not tab.preview_label.pixmap().isNull(), "預覽 QPixmap 不該是空的"
 
-        assert tab.preview_label.pixmap() is not None
-        assert not tab.preview_label.pixmap().isNull(), "預覽 QPixmap 不該是空的"
-
-    # 區域選項固定顯示名稱，不附加驗證狀態標記。
-    area_texts = [tab.area_combo.itemText(i) for i in range(tab.area_combo.count())]
-    assert area_texts == ["全螢幕", "格線區"], area_texts
-    assert all("待驗證" not in text for text in area_texts), area_texts
+            # 區域選項固定顯示名稱，不附加驗證狀態標記。
+            area_texts = [tab.area_combo.itemText(i) for i in range(tab.area_combo.count())]
+            assert area_texts == ["全螢幕", "格線區"], area_texts
+            assert all("待驗證" not in text for text in area_texts), area_texts
+    finally:
+        config.CONFIG_PATH = orig_cfg
 
     print("tab_screenshot self-check OK")
 
