@@ -353,6 +353,43 @@
 
 **真視窗手測（2026-12-14，使用者驗證完畢）**：⋮ 選單與三個下拉選單、拖放手感、F2 改名與中文輸入法、De-embed 選檔視窗。上文各段同項的「待人工」以此為準；真正的 `.s2p`、Windows 仍未測。
 
-**demo 檔解碼比對（2026-12-14，未 commit）**：結果見 `docs/驗證.md`；eSPI short read 回應資料、I3C SDA／SCL 邊沿順序已修。未解：CAN Overload frame、I3C HDR-DDR／ENTHDR1／2／ENEC、LIN 無解碼器。
+**demo 檔解碼比對（2026-12-14，已 commit `e3ea600`）**：結果見 `docs/驗證.md`；eSPI short read 回應資料、I3C SDA／SCL 邊沿順序已修。未解：CAN Overload frame、I3C HDR-DDR／ENTHDR1／2／ENEC、LIN 無解碼器。
 
 **工作區**：`HD5擷取歷史/{AB,BC,CA}.h5` 顯示已刪除、`H5參考波形/` 有未追蹤檔，皆刻意不處理；勿用 `git add -A`。
+
+## 接手點（2026-12-28）：三方跨模型深度審查（Gemini Neon High × Codex Sol High × Claude Code Opus High）
+
+**現況**：基準 HEAD `e3ea600`，全程唯讀審查並完成兩輪跨模型實測覆核，**尚未改程式、未 commit**。三方一致判定**無 P0**；確認 8 項 P1 Bug、10 項 P2 Bug 與 6 項高 ROI 優化，以及 4 項排除／設計定案。
+
+**三方共識 P1 必修 Bug（依優先序）**
+1. **CSV 匯出精度不足致重開無法做 FFT／濾波**（`storage/csv_export.py:17-28`, `analysis/measure.py:54-60`）：保護位僅 `+2`，`H5參考波形` 13 檔首通道匯出 CSV 重開後全數被 `uniform_dt()` 拒絕。修法：提高輸出精度（`+5` 或最短可往返浮點格式）；舊 CSV 相容採匯入端可選等距線檢查，不放寬通用 `uniform_dt()`。
+2. **I3C Pattern 結尾吞掉下一筆交易 START**（`web/i3c_events.py:53-73`）：Target Reset／HDR Exit 後的 `while lines[j] == 1` 未於遇到 STOP（`vals[j] == 1`）時 `break`，實測後續整筆 `private_write` 靜默消失且狀態 `ok`。修法：遇第一個 STOP 即記錄並 `break`。
+3. **De-embed 在支撐檢查前配置巨量 FFT（OOM）**（`analysis/deembed.py:89-117`）：`nfft` 無上限，實測觸發 `2^36–2^37` 點配置。修法：配置前先驗延遲與 `MAX_NFFT`／記憶體預算。
+4. **InfiniiVision Single 等待觸發時 `screenshot()` 卡死逾時**（`instruments/infiniivision.py:103-113`）：前置 `INKSaver`/`MESSage:CLEar` 用會等 `*OPC?` 的 `_write()`。修法：改 `_write_nowait()`，逾時後 clear（需真機覆驗）。
+5. **USB PD：EOP 後 CC 釋放誤判 `sampler` 錯 ＋ Unchunked Extended 長度算錯**（`web/usbpd_decode.py:41-62,85-102,126-127`）：EOP 後釋放邊沿污染合法封包；Extended Message 應讀 2-byte Extended Header `Data Size`；並補濾 `e.time <= end` 及套用使用者 `bitrate`。
+6. **eSPI 遇 CLK 缺樣（NaN）接續組字位元錯位**（`web/espi_decode.py:35-79`）：未處理 `clk.unknown`／`cs.resync`／`value == -1`。修法：比照 `spi_decode.py` 切斷並標 `truncated`。
+7. **H5 `XReference` 遺失與無 `preamble` 檔寫出讀不回**（`storage/writer.py:154-174`, `storage/reader.py:132-142`）：現況因 Keysight `XREFERENCE=0` 且 Infiniium 走 `native_file` 屬潛伏缺陷，修法小：`XOrg` 併入 `-x_reference*x_increment`、無 preamble 寫時間軸、`YReference` 改 `.get(..., 0.0)`。
+8. **Infiniium 舊錯誤佇列阻斷後續操作 ＋ `channels()` 漏包 `*CLS` 例外**（`instruments/infiniium.py:39-71`, `instruments/base.py:172-186`）：開頭先 `*CLS`、失敗後再查佇列；`channels()` 改 `_write_nowait("*CLS")`。
+
+**P2 邊界／一致性 Bug 摘要**
+- `web/analysis_api.py:153-208`、`analysis_fft.py:46-66`：`remove_channel` 與 FFT 拋 `ScopeError` 未清舊 `_spec`/`_snap`/`_dec`；`math()`/`deembed()` 提交未驗來源物件身分。
+- `slots.js:177-190`：`alignSlot` 失敗或 `delta === 0` 時覆寫 `_snap` 致匯出報 `STALE`（直到下次重測）。
+- `analysis/measure_marks.py:7-19,54-75`：局部視窗提早停止致叢發工作週期少一點、雙來源延遲選錯邊緣。
+- `web/analysis_export.py:61-92`、`analysis_decode.py:128-164`：匯出未使用 `_atomic()`，失敗殘留 0-byte 空檔。
+- 其他：`can_decode.py:99,212`（SOF 硬寫 `0.75 T` 且未驗顯性）、`uart_decode.py:279`（Web 路徑缺取樣不足警告）、`i3c_hdr.py:38-119`（超 `max_fields` 與防禦性 `-1` 位元檢查）、`reader.py:71`（UTF-8 BOM CSV 改 `utf-8-sig`）、`deembed.py:66`（Embed 零增益夾成 `1e-6`）、`pll.py:72-99`（重設 `seg[k]` 晚一拍）、`jobs.py:171`（去重表可能淘汰執行中工作）、`api.py:226-227`（無鎖讀 `_cfg`）、`fftpane.js:159`（漏解除 `opening` 監聽）。
+
+**三方設計定案（非 Bug）**
+- `Jobs.close()` 逾時跳過 VISA close：已知限制（沿用既有決策）。
+- Infiniium `SAVE … ALL` 存全部顯示通道：保留原檔設計，僅建議補 UI 提示。
+- `contracts.py:224` 還原 RUN 狀態與實作衝突：維持 STOP 實作，待使用者授權後更新契約文件。
+- `base.py:85` `_query_binary` short read：已反駁（`pyvisa.read_bytes` 會讀滿且 line 92 有長度檢查）。
+
+**Top 6 高 ROI 優化**
+1. `storage/reader.py:40,141`：H5 直開免 `read_bytes()` 整檔讀入，並共用相同時間軸（4 通道 100M 點省 ~2.4 GB）。
+2. `spi_decode.py:71`、`espi_decode.py:54`：改 `np.searchsorted` 切交易（$O(N^2) \to O(M\log N)$，32k 筆由 ~11–18s 降至毫秒級）。
+3. `web/jobs.py:113`：維持單一 `ana` 執行緒，對過期 `measure`／`fft` 工作略過或合併。
+4. `web/analysis_measure.py:45-92`：同通道多項量測共用 `levels()`／`edges()` 前處理快取。
+5. `web/analysis_api.py:213-230`、`fftpane.js:90-99`、`decode_band.js:22-47`：金字塔移出鎖外建置、FFT 重繪零陣列配置、解碼 bit 改二分搜尋。
+6. `analysis/filter.py:32-35`、`.github/workflows/build.yml`：濾波補齊高效 FFT 長度；CI 補 push/PR 觸發並納入 `analysis/*` 與全協定自檢。
+
+**下一步**：待使用者指定要修的批次（建議先修 P1 #1–#8 並補回歸自檢；若要同步改 `contracts.py:224` 文件需先取得授權）。
