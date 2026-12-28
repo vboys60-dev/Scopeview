@@ -57,10 +57,10 @@ def run(edges: dict[str, Edges], *, t1: float | None = None, max_frames: int = 1
             break
         # 時脈缺樣後無法確認字組對齊，等下一次 CS 交易才恢復。
         gaps = [g0 for g0, g1 in clk.unknown if g0 < b and g1 > a]
-        gaps += list(lost[(lost >= a) & (lost < b)])
+        gaps += list(lost[np.searchsorted(lost, a):np.searchsorted(lost, b)])
         if gaps:
             b, cut, last = max(a, min(gaps)), True, False
-        ts = sample[(sample >= a) & ((sample <= b) if last else (sample < b))]
+        ts = sample[np.searchsorted(sample, a):np.searchsorted(sample, b, 'right' if last else 'left')]
         v0, v1 = (levels_at(edges[k], ts, end) for k in ('io0', 'io1'))
         f = frame(a, 'cmd')
         f['t1'], f['i'] = b, len(frames)

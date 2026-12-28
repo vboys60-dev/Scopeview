@@ -206,6 +206,43 @@ def performance() -> None:
     assert elapsed <= 15
 
 
+def repeat(e: dict, n: int, period: float) -> dict:
+    """把單筆交易的邊沿平移複製 n 次。"""
+    off = np.arange(n)[:, None] * period
+    return {k: Edges((x.time + off).ravel(), np.tile(x.value, n), np.arange(n*len(x.time)) == 0, [], 32, 0, False)
+            for k, x in e.items()}
+
+
+def many_transactions() -> None:
+    b = spi_bus([(0x96, 0x2d)])
+    e = repeat(edges(b), 32_000, b['end'])
+    start = perf_counter()
+    r = dec.run(e)
+    elapsed = perf_counter() - start
+    print(f'32k 筆交易：{elapsed:.3f} 秒')
+    assert elapsed < 5
+    assert len(r['frames']) == 32_000 and values(r, 'mosi') == [0x96] * 32_000
+    assert r['warnings'] == ['CS 外時脈 31999 個']  # 各筆複製的 SCLK 初始點
+
+
+def boundary_checks() -> None:
+    def edge(times: list, vals: list, unknown: list = []) -> Edges:
+        return Edges(np.array(times, dtype=float), np.array(vals, dtype=np.int8),
+                     np.arange(len(times)) == 0, unknown, 32, 0, False)
+    # SCLK 上升緣在奇數秒；CS 邊界恰好落在 t=3 與 t=19 的上升緣。
+    base = {'sclk': edge(list(range(25)), [0] + [1, 0]*12), 'mosi': edge([0], [1])}
+    for cs, t1, nbits, outside, cut in [
+            (edge([0, 3, 19], [1, 0, 1]), 24, [8], 8, False),                # 起點含、終點不含
+            (edge([0, 3], [1, 0]), 19, [8, 1], 2, True),                     # 擷取結束仍有效：終點含
+            (edge([0, 3, 19, 23], [1, 0, -1, 1], [(19, 23)]), 24, [8], 4, True)]:  # CS 未知段不算 CS 外
+        r = dec.run(dict(base, cs=cs), t1=t1)
+        f = r['frames'][0]
+        assert [x['nbits'] for x in f['fields']] == nbits and f['fields'][0]['t0'] == 3
+        assert values(r, 'mosi')[0] == 0xff and ('truncated' in f['reasons']) == cut
+        ct = sum(1 for t in range(1, 25) if t <= t1)
+        assert r['warnings'][0] == f'CS 外時脈 {outside} 個' and outside < ct
+
+
 def mutations() -> None:
     source = Path(dec.__file__).read_text(encoding='utf-8')
     for old, new in [('rising = (cpol == cpha)', 'rising = (cpha == 0)'),
@@ -244,6 +281,8 @@ if __name__ == '__main__':
     unknown_checks()
     integration()
     performance()
+    boundary_checks()
+    many_transactions()
     if '--mutations' in sys.argv:
         mutations()
     print('web.spi_check self-check OK')

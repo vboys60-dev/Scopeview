@@ -37,14 +37,15 @@ def read_waveform_file(path: Path) -> list[Waveform]:
     if suffix == ".csv":
         return _read_csv(path)
     elif suffix in (".h5", ".hdf5"):
-        return read_waveform_bytes(path.read_bytes())
+        with path.open("rb") as fh:  # 直讀不整檔讀入；不傳字串路徑（Windows 中文路徑、HDF5 檔案鎖）
+            return read_waveform_bytes(fh)
     raise ScopeError(f"不支援的檔案格式：{suffix}。請使用 .csv、.h5 / .hdf5 或 .bin 檔案。")
 
 
-def read_waveform_bytes(data: bytes) -> list[Waveform]:
-    """從 HDF5 位元組讀取波形。給 T3（存檔轉取）使用。"""
+def read_waveform_bytes(data: bytes | io.BufferedReader) -> list[Waveform]:
+    """從 HDF5 位元組或已開啟的二進位檔讀取波形。給 T3（存檔轉取）使用。"""
     try:
-        with h5py.File(io.BytesIO(data), "r") as hf:
+        with h5py.File(data if hasattr(data, "read") else io.BytesIO(data), "r") as hf:
             return _extract_waveforms(hf)
     except ScopeError:
         raise
@@ -113,7 +114,7 @@ def _extract_waveforms(hf: h5py.File) -> list[Waveform]:
     if "Waveforms" not in hf:
         raise ScopeError("HDF5 檔案缺少 /Waveforms 群組。")
 
-    waveforms = []
+    waveforms, axes = [], {}
     for ch_key in sorted(hf["Waveforms"].keys()):
         # 資料集名稱：舊檔／本工具為 "Channel 1Data"；X6000A 面板存檔為 "Channel 1 Data"（多一個空格）
         data_key = next((k for k in (f"{ch_key}Data", f"{ch_key} Data") if k in hf["Waveforms"][ch_key]), None)
@@ -138,14 +139,17 @@ def _extract_waveforms(hf: h5py.File) -> list[Waveform]:
             voltage = voltage * float(attrs["YInc"]) + float(attrs["YOrg"])
         x_inc = float(attrs["XInc"])
         x_org = float(attrs["XOrg"])
-        time = np.arange(len(voltage), dtype=np.float64) * x_inc + x_org
+        key = (len(voltage), x_inc, x_org)
+        if key not in axes:  # 同軸通道共用一份唯讀時間軸，任何模組不得原地修改
+            axes[key] = np.arange(len(voltage), dtype=np.float64) * x_inc + x_org
+            axes[key].flags.writeable = False
 
         # 通道名正規化：Channel N → CHANN
         ch_name = f"CHAN{ch_key[8:].strip()}" if ch_key.startswith("Channel ") else ch_key
 
         waveforms.append(Waveform(
             channel=ch_name,
-            time=time,
+            time=axes[key],
             voltage=voltage,
             preamble=None
         ))
@@ -221,6 +225,14 @@ def _self_check() -> None:
         assert len(wf) == 2
         assert len(wf[0].time) == 3
         assert abs(wf[0].time[0] - 0.0) < 1e-12 and abs(wf[0].time[-1] - 2e-6) < 1e-12
+
+        assert wf[0].time is wf[1].time and not wf[0].time.flags.writeable
+        assert np.array_equal(wf[0].time, np.arange(3, dtype=np.float64) * 1e-6 + 0.0)
+        with h5py.File(h5_file, "a") as hf:  # 軸不同不共用；順便驗中文檔名
+            hf["Waveforms/Channel 2/Channel 2Data"].attrs["XOrg"] = 1e-3
+        zh = read_waveform_file(Path(shutil.copy(h5_file, tmpdir / "中文波形.h5")))
+        assert zh[0].time is not zh[1].time and not zh[1].time.flags.writeable
+        assert np.array_equal(zh[1].time, np.arange(3, dtype=np.float64) * 1e-6 + 1e-3)
 
         # 測試 3：HDF5 無 /ScopeTool
         h5_no_scope = tmpdir / "test_no_scope.h5"

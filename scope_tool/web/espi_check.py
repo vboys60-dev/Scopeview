@@ -10,7 +10,8 @@ import numpy as np
 from scope_tool.web import espi_decode as dec
 from scope_tool.web.espi_table import crc8, command
 from scope_tool.web.espi_synth import bus, edges, fixture
-from scope_tool.web.logic import prepare, to_edges
+from scope_tool.web.logic import Edges, prepare, to_edges
+from scope_tool.web.spi_check import repeat
 
 
 def check(module: types.ModuleType = dec) -> None:
@@ -128,6 +129,44 @@ def performance() -> None:
     assert elapsed <= 15
 
 
+def many_transactions() -> None:
+    b = bus([0x25], [8,15,3])
+    e = repeat(edges(b), 32_000, b['end'])
+    # 只留前 8 個時脈的 io（opcode），讓耗時集中在交易切割。
+    e['clk'] = e['clk']._replace(value=np.where(np.arange(len(e['clk'].time)) % (len(e['clk'].time)//32_000) > 16,
+                                                0, e['clk'].value).astype(np.int8))
+    start = perf_counter()
+    r = dec.run(e)
+    elapsed = perf_counter() - start
+    print(f'32k 筆交易：{elapsed:.3f} 秒')
+    assert elapsed < 3  # 舊版逐筆遮罩約 5 秒以上
+    assert len(r['frames']) == 32_000
+    assert all(f['fields'][0]['value'] == 0x25 and len(f['fields']) == 1 for f in r['frames'])
+
+
+def boundary_checks() -> None:
+    def edge(times: list, vals: list, unknown: list = []) -> Edges:
+        return Edges(np.array(times, dtype=float), np.array(vals, dtype=np.int8),
+                     np.arange(len(times)) == 0, unknown, 32, 0, False)
+    clk = list(range(25)), [0] + [1, 0]*12  # 上升緣在奇數秒
+    io = dict(io0=edge([0, 7, 11], [0, 1, 0]), io1=edge([0], [0]))  # opcode 0x30（未知），其餘位元成為 data
+    def decode(cs: Edges, t1: float, lost: int | None = None) -> dict:
+        vals = list(clk[1])
+        if lost is not None:
+            vals[lost] = -1
+        return dec.run(dict(io, cs=cs, clk=edge(clk[0], vals)), t1=t1)['frames'][0]
+    closed = edge([0, 3, 19], [1, 0, 1])
+    for cs, t1, nbits, cut in [(closed, 24, [8], False), (edge([0, 3], [1, 0]), 19, [8, 1], True),
+                               (edge([0, 3, 19, 23], [1, 0, -1, 1], [(19, 23)]), 24, [8], True)]:
+        f = decode(cs, t1)
+        assert [x['nbits'] for x in f['fields']] == nbits and f['fields'][0]['t0'] == 3
+        assert ('truncated' in f['reasons']) == cut
+    f = decode(closed, 24, lost=19)  # 缺樣恰在交易終點：不算本筆
+    assert 'truncated' not in f['reasons'] and f['t1'] == 19
+    f = decode(closed, 24, lost=3)  # 缺樣恰在交易起點：整筆不可解
+    assert 'truncated' in f['reasons'] and not f['fields'] and f['t1'] == 3
+
+
 def mutations() -> None:
     source = Path(dec.__file__).read_text(encoding='utf-8')
     for old, new in [("not halt", "not truncated"), ("pos += 2", "pos += 1"), ("clk.value == 1", "clk.value == 0"),
@@ -174,6 +213,8 @@ if __name__ == '__main__':
     unknown_checks()
     integration()
     performance()
+    boundary_checks()
+    many_transactions()
     if '--mutations' in sys.argv:
         mutations()
     print('web.espi_check self-check OK')
