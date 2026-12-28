@@ -3,22 +3,42 @@ from __future__ import annotations
 
 import json
 import socket
-import sys
 import threading
 from contextlib import contextmanager
 from http.client import HTTPResponse
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Iterator
+from unittest.mock import Mock, PropertyMock, patch
 
 from scope_tool.web.api import STATIC
 from scope_tool.web.jobs import Jobs
 
 
+def _connect_check(api_cls: type) -> None:
+    from scope_tool.config import DEFAULTS
+    for close_error in (None, OSError("模擬關閉失敗")):
+        jobs = Jobs()
+        resource = Mock()
+        type(resource).timeout = PropertyMock(side_effect=OSError("模擬設定逾時失敗"))
+        resource.close.side_effect = close_error
+        api = api_cls(jobs, cfg=dict(DEFAULTS), persist=False)
+        try:
+            with patch("pyvisa.ResourceManager", return_value=Mock(open_resource=Mock(return_value=resource))):
+                jid = api.connect("TEST::INSTR", None)["job"]
+                (event,) = jobs.events.wait(0, 2)["events"]
+            assert event["id"] == jid and event["error"]["code"] == "SCOPE_ERROR", event
+            assert "模擬設定逾時失敗" in event["error"]["message"], event
+            assert resource.close.call_count == 1, "設定 VISA timeout 失敗時應關閉資源"
+            resource.query.assert_not_called()
+            assert not api.get_state()["connected"]
+        finally:
+            assert jobs.close(lambda: None)
+
+
 def _http_check(handler_cls: type) -> None:
     assert handler_cls.timeout == 60
     calls = []
-    auth = []
 
     def rpc(name: str, body: object) -> dict:
         calls.append((name, body))
@@ -27,10 +47,6 @@ def _http_check(handler_cls: type) -> None:
     class Handler(handler_cls):
         timeout = 0.15  # 只縮短測試類別，不更動正式伺服器
         srv = SimpleNamespace(token="tok", methods={"get_state": {}}, rpc=rpc)
-
-        def _auth(self, q: dict) -> bool:
-            auth.append(q)
-            return super()._auth(q)
 
     @contextmanager
     def connection() -> Iterator[socket.socket]:
@@ -55,9 +71,10 @@ def _http_check(handler_cls: type) -> None:
             assert not worker.is_alive(), "HTTP 處理執行緒未結束"
             assert not errors, errors
 
-    def send(client: socket.socket, length: str, body: bytes = b"", token: str = "tok") -> None:
-        head = (f"POST /rpc/get_state?k={token} HTTP/1.1\r\nHost: localhost\r\n"
-                f"Content-Length: {length}\r\n\r\n")
+    def send(client: socket.socket, length: str, body: bytes = b"", token: str = "tok",
+             path: str = "/rpc/get_state", extra_headers: str = "") -> None:
+        head = (f"POST {path}?k={token} HTTP/1.1\r\nHost: localhost\r\n"
+                f"Content-Length: {length}\r\n{extra_headers}\r\n")
         client.sendall(head.encode("latin-1") + body)
 
     def response(client: socket.socket) -> tuple[int, dict]:
@@ -69,20 +86,35 @@ def _http_check(handler_cls: type) -> None:
         try: return client.recv(1) == b""
         except (ConnectionResetError, ConnectionAbortedError): return True
 
-    for length in ("abc", "-1", "²", "9" * 30, str(8 * 1024 * 1024 + 1)):
+    for path, token, expected in (("/invalid", "bad", 404), ("/rpc/invalid", "bad", 403),
+                                  ("/rpc/invalid", "tok", 404)):
+        with connection() as client:
+            send(client, "2", token=token, path=path)
+            assert response(client)[0] == expected, (path, expected)
+            assert closed(client)
+    for length, expected in (("abc", 400), ("-1", 400), ("²", 400), ("9" * 30, 413),
+                             (str(8 * 1024 * 1024 + 1), 413)):
         with connection() as client:
             send(client, length)
-            if sys.platform != "win32":  # Windows 關線有未讀資料會 RST 吞掉 400，改只靠 closed()
-                try: send(client, "2", b"{}")  # 若沒關線，伺服器會回應這筆（recv 得到 b"H"）
-                except (ConnectionResetError, BrokenPipeError): pass  # 伺服器可能已先拒絕並關線
             status, payload = response(client)
-            assert status == 400 and payload["error"]["code"] == "BAD_REQUEST", length
-            assert closed(client), length  # 無 body 也立即拒絕並關線
-    assert not calls and not auth
+            assert status == expected and payload["error"]["code"] == "BAD_REQUEST", length
+            assert closed(client), length
     with connection() as client:
-        send(client, "2", token="bad")  # 宣告 body 卻不送，必須先讀到閒置逾時
-        assert closed(client), "應逾時關線，不應提前回 403"
-    assert not calls and not auth, "token 檢查不得前移"
+        send(client, str(8 * 1024 * 1024 + 1), extra_headers="Expect: 100-continue\r\n")
+        assert response(client)[0] == 413
+        assert closed(client)
+    with connection() as client:
+        send(client, "2", b"{")
+        assert response(client)[0] == 408
+        assert closed(client)
+    assert not calls
+    with connection() as client:
+        send(client, "2", extra_headers="Expect: 100-continue\r\n")
+        with client.makefile("rb") as stream:
+            assert stream.readline() == b"HTTP/1.1 100 Continue\r\n"
+            assert stream.readline() == b"\r\n"
+        client.sendall(b"{}")
+        assert response(client) == (200, {"ok": True, "result": {}})
     with connection() as client:
         for raw, expected in ((b"{}", {}), (b"", {}), (b'{"x": 1}', {"x": 1})):
             send(client, str(len(raw)), raw)
@@ -93,9 +125,6 @@ def _http_check(handler_cls: type) -> None:
             assert response(client) == (200, {"ok": False, "error": {
                 "code": "BAD_REQUEST", "message": "body 不是合法 JSON", "retryable": False}})
         assert len(calls) == count
-        send(client, "2", b"{}", token="bad")
-        status, payload = response(client)
-        assert status == 403 and payload["error"]["code"] == "FORBIDDEN"
         send(client, "2", b"{}")  # 錯誤後同一連線仍可處理合法 JSON
         assert response(client) == (200, {"ok": True, "result": {}})
     print("server HTTP boundary self-check OK")
@@ -164,6 +193,14 @@ def _self_check(server_cls: type, handler_cls: type) -> None:
     def rpc(name, body, k="tok"):
         s, b, _ = req(f"/rpc/{name}?k={k}", body)
         return s, json.loads(b)
+    large = urllib.request.Request(base + "/rpc/get_state?k=tok", data=b"x" * (8 * 1024 * 1024 + 1))
+    try:
+        urllib.request.urlopen(large, timeout=5).close()
+    except urllib.error.HTTPError as exc:
+        with exc:
+            assert exc.code == 413 and json.loads(exc.read())["error"]["code"] == "BAD_REQUEST"
+    else:
+        raise AssertionError("已開始傳送超大 body 時仍應收到 HTTP 413")
     assert (rpc("get_state", {}, k="bad")[0], rpc("no_such_method", {})[0], req("/wave?ch=C&t0=0")[0]) == (403, 404, 403)
     assert req("/")[2]["Content-Type"][:9] == "text/html" and req("/js/bridge.js")[0] == 200
     assert req("/js/../../server.py")[0] == req("/nope")[0] == 404

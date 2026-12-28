@@ -9,6 +9,7 @@ import re
 import sys
 import tempfile
 import threading
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -29,15 +30,13 @@ STATIC = (Path(getattr(sys, "_MEIPASS")) / "scope_tool" / "web" / "static") if h
 CONTRACT_PATH = STATIC / "api_contract.json"
 _PATH_KEYS, _NAME_KEYS = ("screenshot_dir", "waveform_dir"), ("screenshot_name", "waveform_name")
 _IP_RE = re.compile(r"^[\w.\-:]+$")
+log = logging.getLogger(__name__)
 
 
 def _path(s: str) -> Path:
     return Path(s).expanduser()
 
 def _asdict(f: FoundInstrument) -> dict[str, str]: return dict(resource=f.resource, source=f.source, label=f.label)
-
-
-log = logging.getLogger(__name__)
 
 
 def _check_writable(d: Path) -> None:
@@ -203,7 +202,6 @@ class Api:
 
     def connect(self, resource: str, series_override: str | None) -> dict[str, Any]:
         override = _enum(Series, series_override, "series_override") if series_override else None
-
         def work() -> dict[str, str]:
             try:
                 import pyvisa
@@ -213,21 +211,22 @@ class Api:
             self._close_old()  # 先關舊連線再連
             try:
                 res = pyvisa.ResourceManager().open_resource(resource)
-                res.timeout = 5000
             except Exception as e:  # noqa: BLE001 — pyvisa 例外轉 ScopeError，訊息含原因
                 raise ScopeError(f"無法開啟 {resource}：{e}") from e
             try:
                 try:
+                    res.timeout = 5000  # 待真機驗證：設定失敗時關閉已開啟的資源。
                     idn = res.query("*IDN?")
                 except Exception as e:  # noqa: BLE001
-                    raise ScopeError(f"查詢 *IDN? 失敗：{e}") from e
+                    raise ScopeError(f"無法初始化 {resource}（設定 VISA timeout 或查詢 *IDN?）：{e}") from e
                 model = registry.parse_idn(idn)[1]
                 with self._lock:
                     saved = self._cfg.get("series_overrides", {}).get(model)
                 ov = override if override is not None else Series(saved) if saved else None
                 d = registry.driver_for(res, idn, override=ov)
             except Exception:
-                res.close()
+                with suppress(Exception):
+                    res.close()
                 raise
             with self._lock:
                 if override is not None:  # 成功連線才回寫手選系列
@@ -321,6 +320,7 @@ def contract_check() -> str:
             assert got[n] == want[n], (owner, n, got[n], want[n])
     return "contract check OK" + note
 
-
 if __name__ == "__main__":
+    from scope_tool.web.server_http_check import _connect_check
+    _connect_check(Api)
     print(contract_check())

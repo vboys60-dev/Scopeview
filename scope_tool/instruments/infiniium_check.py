@@ -1,4 +1,6 @@
 """Infiniium 驅動自檢（入口：python3 -m scope_tool.instruments.infiniium）。"""
+from __future__ import annotations
+
 from io import BytesIO
 from unittest.mock import patch
 
@@ -10,7 +12,7 @@ from scope_tool.instruments.base import _binary_block
 from scope_tool.instruments.infiniium import InfiniiumDriver
 
 
-def _self_check():
+def _self_check() -> None:
     # 原生 H5INt：YReference = 1 仍應直接乘比例再加偏移。
     raw = np.array([-2, 0, 2], dtype=np.int16)
     h5_buffer = BytesIO()
@@ -66,6 +68,28 @@ def _self_check():
         raise AssertionError("超過上限應拋 ScopeError")
     assert not any(":DISK:SAVE" in c for c in res.commands)
     assert res.timeout == 5000
+
+    for query, check in (
+        (":WAVeform:POINts?", lambda driver: driver.capture(["CHAN1"], 3, False)),
+        (":ACQuire:POINts:MAXimum?", InfiniiumDriver.max_points),
+    ):
+        for reply in ("", "非數字", "NaN", "Inf"):
+            invalid = _StubResource()
+            original = invalid.query
+            with patch.object(invalid, "query", side_effect=lambda cmd: reply if cmd == query else original(cmd)) as mock:
+                try:
+                    check(InfiniiumDriver(invalid, "TEST-MXR"))
+                except ScopeError as exc:
+                    assert query in str(exc) and repr(reply) in str(exc)
+                else:
+                    raise AssertionError(f"{query} 回覆 {reply!r} 應拋 ScopeError")
+            mock.assert_any_call(query)
+            assert not any(c.startswith(":DISK:") for c in invalid.commands)
+            assert invalid.timeout == 5000
+    with patch.object(res, "query", return_value="4.0E6"):
+        assert d.max_points() == 4_000_000
+    with patch.object(res, "query", side_effect=OSError("模擬不支援查詢")):
+        assert d.max_points() == 4_000_000
 
     # 驗收 2：低點數也走存檔轉取，並正確解析原生整數波形。
     result = d.capture(["CHAN1"], 3, False)

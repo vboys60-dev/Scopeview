@@ -1,11 +1,13 @@
 """SCPI 共用邏輯自檢。"""
+from __future__ import annotations
+
 from scope_tool.instruments.base import SCPIDriver, _binary_block
 from scope_tool.contracts import ScopeError, ScopeTimeoutError, RemoteDesktopError
 import numpy as np
 import pyvisa
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
-def _self_check():
+def _self_check() -> None:
     class _StubResource:
         """假的 pyvisa resource，只記錄收到的命令並回固定值。"""
 
@@ -69,6 +71,38 @@ def _self_check():
     with d._timeout(15000):
         assert res.timeout == 15000
     assert res.timeout == 5000
+    visa_error = pyvisa.errors.VisaIOError(pyvisa.constants.StatusCode.error_timeout)
+    effects = {
+        "讀取": [visa_error],
+        "設定": [5000, visa_error],
+        "還原": [5000, None, visa_error],
+        "主例外優先": [5000, None, visa_error],
+    }
+    for stage, calls in effects.items():
+        primary = ScopeError("模擬主例外")
+        with patch.object(_StubResource, "timeout", PropertyMock(side_effect=calls), create=True):
+            try:
+                with d._timeout(15000):
+                    assert stage in ("還原", "主例外優先"), stage
+                    if stage == "主例外優先":
+                        raise primary
+            except ScopeError as exc:
+                if stage == "主例外優先":
+                    assert exc is primary
+                else:
+                    assert isinstance(exc, ScopeTimeoutError) and exc.__cause__ is visa_error
+            else:
+                raise AssertionError(f"VISA timeout {stage}失敗應回 ScopeError")
+
+    for query, check in ((":OPERegister:CONDition?", d._is_running), (":SYSTem:ERRor?", d._check_error)):
+        for reply in ("", "非數字"):
+            with patch.object(res, "query", return_value=reply):
+                try:
+                    check()
+                except ScopeError as exc:
+                    assert query in str(exc) and isinstance(exc.__cause__, ValueError)
+                else:
+                    raise AssertionError(f"{query} 回覆 {reply!r} 應拋 ScopeError")
 
     assert d.channels() == ["CHAN1", "CHAN2"]
     assert res.commands[-1] == "*CLS"  # 之後不接 *OPC?

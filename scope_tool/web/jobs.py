@@ -154,15 +154,18 @@ class Jobs:
             self._inst_exec.shutdown(wait=False, cancel_futures=True)
             self._ana_exec.shutdown(wait=False, cancel_futures=True)
             return False
+        completed = False
         try:
             self._inst_exec.submit(fn).result(timeout)
+            completed = True
         except Exception:  # noqa: BLE001
             log.exception("結束清理失敗")
         finally:
-            self._inst_lock.release()
-            self._inst_exec.shutdown(wait=True)
+            # 待真機驗證：VISA 卡住時呼叫端可返回；直譯器結束時仍會等待執行緒。
+            self._inst_exec.shutdown(wait=completed, cancel_futures=not completed)
             self._ana_exec.shutdown(wait=False)
-        return True
+            self._inst_lock.release()
+        return completed
 
     @property
     def busy(self) -> bool:

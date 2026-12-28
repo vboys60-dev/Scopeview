@@ -108,14 +108,19 @@ class SCPIDriver(ScopeDriver):
             return ScopeTimeoutError(f"執行 {cmd!r} 逾時：{exc}")
         return ScopeError(f"執行 {cmd!r} 失敗：{exc}")
 
+    @staticmethod
+    def _parse_int(cmd: str, reply: str, *, allow_float: bool = False) -> int:
+        """解析整數回覆；部分 Infiniium 點數以科學記號回傳。"""
+        try:
+            return int(float(reply)) if allow_float else int(reply)
+        except (ValueError, OverflowError) as exc:
+            raise ScopeError(f"{cmd} 回覆不是有效的整數：{reply!r}") from exc
+
     def _check_error(self) -> None:
         """查 `:SYSTem:ERRor?`，273 轉 RemoteDesktopError，其他非 0 轉 ScopeError。"""
-        resp = self._query(":SYSTem:ERRor?")
-        code_str = resp.split(",", 1)[0].strip()
-        try:
-            code = int(code_str)
-        except ValueError:
-            return
+        cmd = ":SYSTem:ERRor?"
+        resp = self._query(cmd)
+        code = self._parse_int(cmd, resp.split(",", 1)[0].strip())
         if code == 0:
             return
         if code == 273:
@@ -124,17 +129,32 @@ class SCPIDriver(ScopeDriver):
 
     @contextmanager
     def _timeout(self, ms: int) -> Iterator[None]:
-        """暫時改 VISA timeout，離開時（含例外）還原成原本的值。"""
-        original = self.res.timeout
-        self.res.timeout = ms
+        """暫時改 VISA timeout，離開時還原；保留區塊內的主例外。# 待真機驗證"""
+        try:
+            original = self.res.timeout
+        except Exception as exc:
+            raise self._wrap(exc, "讀取 VISA timeout") from exc
+        try:
+            self.res.timeout = ms
+        except Exception as exc:
+            raise self._wrap(exc, "設定 VISA timeout") from exc
+        failed = False
         try:
             yield
+        except BaseException:
+            failed = True
+            raise
         finally:
-            self.res.timeout = original
+            try:
+                self.res.timeout = original
+            except Exception as exc:
+                if not failed:
+                    raise self._wrap(exc, "還原 VISA timeout") from exc
 
     def _is_running(self) -> bool:
         """用操作暫存器的 RUN 位元（bit3，值8）判斷是否在跑。"""
-        return bool(int(self._query(":OPERegister:CONDition?")) & 0x8)
+        cmd = ":OPERegister:CONDition?"
+        return bool(self._parse_int(cmd, self._query(cmd)) & 0x8)
 
     def _record_wait(self) -> float:
         resp = None

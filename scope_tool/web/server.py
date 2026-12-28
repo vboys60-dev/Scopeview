@@ -14,8 +14,10 @@ import hmac
 import json
 import secrets
 import threading
+import time
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from socket import SHUT_WR
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -107,6 +109,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
@@ -117,12 +121,29 @@ class _Handler(BaseHTTPRequestHandler):
         self._json({"ok": False, "error": {"code": code, "message": message, "retryable": False}},
                    http or _HTTP.get(code, 500))
 
-    def _auth(self, q: dict[str, list[str]]) -> bool:
+    def _auth(self, q: dict[str, list[str]], *, post: bool = False) -> bool:
         k = (q.get("k") or [""])[0]
         if hmac.compare_digest(k.encode(), self.srv.token.encode()):
             return True
-        self._err("FORBIDDEN", "token 錯誤")
+        reject = self._reject_post if post else self._err
+        reject("FORBIDDEN", "token 錯誤")
         return False
+
+    def _reject_post(self, code: str, message: str, http: int | None = None) -> None:
+        """先送錯誤，半關閉寫入，再限時丟棄已在途的資料以免重設連線吃掉回應。"""
+        self.close_connection = True
+        with suppress(OSError):
+            self._err(code, message, http)
+            self.connection.shutdown(SHUT_WR)
+            deadline = time.monotonic() + 1.0
+            while (remaining := deadline - time.monotonic()) > 0:
+                self.connection.settimeout(remaining)
+                if not self.connection.recv(64 * 1024):
+                    break
+
+    def handle_expect_100(self) -> bool:
+        """POST 先驗證再由 do_POST 邀請用戶端上傳。"""
+        return self.command == "POST" or super().handle_expect_100()
 
     # ----------------------------------------------------------- 路由
     def do_GET(self) -> None:  # noqa: N802
@@ -144,23 +165,33 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         u = urlsplit(self.path)
-        q = parse_qs(u.query)
         parts = [p for p in u.path.split("/") if p]
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = MAX_BODY + 1
-        raw = self.rfile.read(n) if 0 < n <= MAX_BODY else b""
-        if not 0 <= n <= MAX_BODY:
-            self.close_connection = True
-            return self._err("BAD_REQUEST", "body 過大")
         if len(parts) != 2 or parts[0] != "rpc":
-            return self._err("NOT_FOUND", "路徑不存在")
-        if not self._auth(q):
+            return self._reject_post("NOT_FOUND", "路徑不存在")
+        if not self._auth(parse_qs(u.query), post=True):
             return
         name = parts[1]
         if name != "wait_events" and name not in self.srv.methods:
-            return self._err("NOT_FOUND", f"方法不存在：{name}")
+            return self._reject_post("NOT_FOUND", f"方法不存在：{name}")
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return self._reject_post("BAD_REQUEST", "Content-Length 格式不合法")
+        if n < 0:
+            return self._reject_post("BAD_REQUEST", "Content-Length 不可為負數")
+        if n > MAX_BODY:
+            return self._reject_post("BAD_REQUEST", "body 超過 8 MB", 413)
+        try:
+            if self.headers.get("Expect", "").lower() == "100-continue" and self.request_version >= "HTTP/1.1":
+                super().handle_expect_100()
+            raw = self.rfile.read(n)  # 使用連線的閒置逾時
+        except TimeoutError:
+            return self._reject_post("BAD_REQUEST", "讀取 body 逾時", 408)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+            return
+        if len(raw) != n:
+            return self._reject_post("BAD_REQUEST", "body 長度不足")
         try:
             body = json.loads(raw.decode("utf-8")) if raw else {}
         except ValueError:
