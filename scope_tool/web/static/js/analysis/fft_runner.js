@@ -15,25 +15,36 @@ export function createFft({ store, bridge }, catalog, p, { delay = 150, onError 
   const markers = fftMarkerModel({ store }, p); markers.bind(p);
   let dirty = true, pending = false;
   let token = 0, timer = null, lastGen = store.get().file?.gen;
+  // 最多 1 件在途（busy）；queued＝完成後要再送；manual＝待送中含使用者手動觸發。
+  let busy = false, queued = false, manual = false;
   /** manual＝使用者手動觸發（可用 modal）；自動重跑失敗只 toast 並在 FFT 窗格顯示原因，不擋畫面。 */
-  async function run(manual = false) {
+  async function run(fromUser = false) {
     clearTimeout(timer); timer = null;
+    manual ||= fromUser;
+    if (busy) { token++; queued = pending = true; return; } // 在途結果作廢，完成後以最新狀態送
+    const byUser = manual; manual = false;
     const my = ++token, st = store.get(), gen = st.file?.gen, raw = p.on ? fftParams(st, p, catalog) : null;
     if (raw) markers.resistance(raw.r_ohm);
     const args = raw ? markers.request(raw) : null;
-    if (!args) return store.set({ fftResult: null, rfPos: null }, "program");
-    dirty = false; pending = true;
+    if (!args) { pending = false; store.set({ fftResult: null, rfPos: null }, "program"); return onBusy(); }
+    dirty = false; pending = busy = true;
     try {
       const r = await bridge.job("fft", args);
       if (my !== token || store.get().file?.gen !== gen || (r.gen !== undefined && r.gen !== gen)) { if (my === token) markers.cancel(); return; }
       markers.accept(r, args);
       pending = false;
       store.set({ fftResult: { ...r, requestMeta: { source: args.source, range: args.range, dx: args.dx }, peak_level: markers.state().level }, ...(r.unit === "°" ? { rfPos: null } : {}) }, "program"); // Phase 無 RF
-    } catch (e) { if (my === token) { markers.fail(); onError(e, manual); store.set({ fftResult: { ok: false, reason: e.message, spectrum_id: null, peaks: [] } }, "program"); } }
-    finally { if (my === token) { pending = false; onBusy(); } }
+    } catch (e) { if (my === token) { markers.fail(); onError(e, byUser); store.set({ fftResult: { ok: false, reason: e.message, spectrum_id: null, peaks: [] } }, "program"); } }
+    finally {
+      busy = false;
+      if (queued) { queued = false; await run(); }
+      else if (my === token) { pending = false; onBusy(); }
+    }
   }
-  const invalidate = () => { if (pending || timer) dirty = true; token++; pending = false; clearTimeout(timer); timer = null; markers.cancel(); };
-  const schedule = (wait = delay) => { dirty = true; invalidate(); if (p.on) timer = setTimeout(() => run(false), wait); onBusy(); };
+  const supersede = () => { if (pending || timer) dirty = true; token++; pending = queued = false; clearTimeout(timer); timer = null; markers.cancel(); };
+  const invalidate = () => { supersede(); manual = false; };
+  // 重新排程保留待送的手動旗標；FFT 已關閉就一併清掉。
+  const schedule = (wait = delay) => { dirty = true; supersede(); if (p.on) timer = setTimeout(() => run(false), wait); else manual = false; onBusy(); };
   const ensure = () => { if (p.on && !pending && !timer && (dirty || !store.get().fftResult)) schedule(); };
   let markerSig = JSON.stringify([markers.state().level, markers.state().unit]);
   store.on(['fftMarker'], () => {
