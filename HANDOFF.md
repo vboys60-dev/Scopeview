@@ -275,7 +275,7 @@
 - **分割格線（三波已 commit）**：store 鍵 `grids={n:1|2|4|8,assign}`（不改 store.js）；缺省依通道索引 `% n` 輪流分配，隱藏通道仍佔位；localStorage `scope.analysis.grids.v1` 全域記住；所有變更走 `view.zoomRect`（可帶 grids，與 channels 同一筆歷史、一次復原）。「分析 ▾」有 1／2／4／8 格（目前項 `aria-current` 勾號），通道 chip 有「所在格」下拉（1 格時隱藏）；「分開堆疊」每格各自排、「疊圖」保留格位，兩者與分格共存。測試鉤子 `canvas.gridRect()`。F1 跨格拖把手已驗收並 commit（`cb04ee2`，Opus 13 項變異全抓到；非第一格把手可往上凸出約 8 px，併入 8 格把手排開）：跨格只預覽，放開格位與位置同筆 Undo／Redo，保留抓取偏移；多格圖外放開取消，單格沿用舊行為。8 格時每格約 30 px，把手 20 px 手感待真人看。
 - **選單浮層（已 commit，最新）**：使用者視窗（pywebview/WKWebView，可能不支援原生 Popover）下選單變 in-flow、選項像圓角按鈕。修法：`vertical.css` 讓 `.popmenu`／`.results__choices` 一律 `position:fixed`＋z-index、macOS 風格（毛玻璃、無框列、hover 反白、勾號靠左、`hr`）；`popover_fallback.js` 在不支援時以 `hidden`／`data-open` 補 show/hidePopover、點外面與 Esc 關閉，並處理「⋮」的 stacking 祖先；`popMenu` 下方放不下才向上翻。驗收：`browser_menu_checks.fallback_checks`（Page.addScriptToEvaluateOnNewDocument 刪 `HTMLElement.prototype.popover` 後重載，檢查 fixed、鄰近控件 rect 不變、遮擋取樣、hover、鍵盤；用原始擷取檔 `cap['path']` 重開檔）。
 - **待使用者實機確認**：重開程式看三個選單是否為浮層；在視窗 Web Inspector 執行 `'popover' in HTMLElement.prototype`（false＝走替代路徑）。若仍有問題請其給截圖。尚未在真實 WKWebView 實測。
-- **行數／限制**：`browser_check.py` 必須剛好 300 行（只原地改）；已超限不可再加：`jobs.py` 301、`server.py` 304、`api.py` 326、`fft_marker_check.mjs` 319、`gestures.js` 253、`cursors.js` 267 維持不增。RULES.md 已登記各波授權。
+- **行數／限制**：`browser_check.py` 必須剛好 300 行（只原地改）；已超限不可再加：`api.py` 326、`fft_marker_check.mjs` 319、`gestures.js` 253、`cursors.js` 267 維持不增（`jobs.py` 已拆 `jobs_check.py` 降至 230、`server.py` 已拆 `server_http_check.py` 降至 217）。RULES.md 已登記各波授權。
 - **另案待辦**：FFT 疊圖若要原解析度改方案 C（後端保留，動 L0 契約）；Qt 版全部延後；8 格把手排開；跨格拖把手已完成（`cb04ee2`）。
 
 ## 剩餘小項第一波（2026-11-13，已 commit `93823d4`）
@@ -359,7 +359,7 @@
 
 ## 接手點（2026-12-28）：三方跨模型深度審查（Gemini Neon High × Codex Sol High × Claude Code Opus High）
 
-**現況**：基準 HEAD `e3ea600`，三方一致判定**無 P0**；確認 8 項 P1 Bug、13 項 P2 Bug（實測核對後 12 項修復、1 項排除）與 6 項高 ROI 優化，以及 4 項排除／設計定案。**P1 #1–#8 與 P2（12 項）已於 2026-12-28 全部完成並合併至 `vboys60-dev/scope-gui`**（皆由 Claude `opus` high 逐單審查 PASS，Python 全套自檢、`--mutations`、`e2e_check`、`selfcheck_node.js`、`browser_check` 與實機 demo H5 比對全過）。
+**現況**：基準 HEAD `e3ea600`，三方一致判定**無 P0**；確認 8 項 P1 Bug、13 項 P2 Bug（實測核對後 12 項修復、1 項排除）與 6 項高 ROI 優化，以及 4 項排除／設計定案。**P1 #1–#8 與 P2（12 項）已併回 `main`（`10eab84`）；Top 6 高 ROI 優化亦已於 2026-12-28 全部完成並合併至 `vboys60-dev/scope-gui`**（A–D 皆由 Claude `opus` high 逐單審查 PASS；本機全套自檢、`--mutations`、`e2e_check`、`selfcheck_node.js`、`browser_check`、4 份實機 demo H5 與 GitHub Actions Run #52321411133 Windows 113 項＋雙平台打包全過）。
 
 **三方共識 P1 必修 Bug（#1–#8 已全部修復）**
 1. **CSV 匯出精度不足致重開無法做 FFT／濾波**（`storage/csv_export.py`）：時間欄改用 `guard=5`（電壓欄維持 `guard=2`）；12 檔實機 H5 匯出重開全數通過 `uniform_dt()`；舊 CSV 本次不做相容。
@@ -384,12 +384,12 @@
 - `contracts.py:224` 還原 RUN 狀態與實作衝突：維持 STOP 實作，待使用者授權後更新契約文件。
 - `base.py:85` `_query_binary` short read：已反駁（`pyvisa.read_bytes` 會讀滿且 line 92 有長度檢查）。
 
-**Top 6 高 ROI 優化**
-1. `storage/reader.py:40,141`：H5 直開免 `read_bytes()` 整檔讀入，並共用相同時間軸（4 通道 100M 點省 ~2.4 GB）。
-2. `spi_decode.py:71`、`espi_decode.py:54`：改 `np.searchsorted` 切交易（$O(N^2) \to O(M\log N)$，32k 筆由 ~11–18s 降至毫秒級）。
-3. `web/jobs.py:113`：維持單一 `ana` 執行緒，對過期 `measure`／`fft` 工作略過或合併。
-4. `web/analysis_measure.py:45-92`：同通道多項量測共用 `levels()`／`edges()` 前處理快取。
-5. `web/analysis_api.py:213-230`、`fftpane.js:90-99`、`decode_band.js:22-47`：金字塔移出鎖外建置、FFT 重繪零陣列配置、解碼 bit 改二分搜尋。
-6. `analysis/filter.py:32-35`、`.github/workflows/build.yml`：濾波補齊高效 FFT 長度；CI 補 push/PR 觸發並納入 `analysis/*` 與全協定自檢。
+**Top 6 高 ROI 優化（已全部完成，3 項依實測調整範圍）**
+1. **H5 直讀＋共用唯讀時間軸**（`storage/reader.py`）：改用 `path.open("rb")` 交給 `h5py.File`（避開 Windows 中文路徑與檔案鎖），同 `(點數, XInc, XOrg)` 通道共用唯讀時間軸；4×10M 點峰值 RSS `852→452 MB`（換算 100M 點省 ~2.4 GB）、耗時 `0.071→0.039s`，數值逐位元相同。
+2. **SPI／eSPI `np.searchsorted` 切交易**（`web/spi_decode.py`、`espi_decode.py`，含 `spi_decode`「CS 外時脈」）：32k 筆 SPI `11.43→0.65s`、eSPI `5.24→0.39s`（10,000 組隨機差分全同）。
+3. **前端單一在途工作合併**（`measure.js`、`fft_runner.js`；**不動 `jobs.py` 與契約**，避免誤殺「對齊主檔」）：限制各自最多 1 件在途、失敗必放行、保留 FFT 手動旗標，連改 15 次延遲 `1,075→179 ms`。
+4. **量測前處理共用快取**（新檔 `analysis/memo.py`、`measure.py`、`edge.py`、`web/analysis_measure.py`）：單次 `measure` 工作內以 `shared()`／`@once` 共用已登記陣列的 `validate`/`levels`/`edges`；10M 點 8 項 `1.095→0.149s`（約 7.36×，峰值記憶體不增）。
+5. **FFT 重繪零陣列配置**（`fftpane.js`；金字塔建置僅 2 ms、解碼 bit 僅 0.016 ms 經實測不做）：4 條疊圖重繪 `3.6→0.09 ms`。
+6. **濾波快速 FFT 長度＋CI 全自檢與權限收緊**（`analysis/filter.py`、`web/server_http_check.py`、`web/i3c_quality.py`、`.github/workflows/build.yml`）：右側補邊值至 2/3/5 平滑數（10M 質數長度低通 `1.61→0.26s`、高通 `1.55→0.17s`，對長補值參考解比舊版更準，容許新舊差低通 ≤2e-3、高通 ≤1e-2 峰峰值）；`server_http_check` 容許關線 `BrokenPipeError`；`i3c_quality` Windows 略過 Unix `resource` RSS 讀數；CI 預設權限改唯讀、push `main`／PR 跑 Windows 全部 113 項自檢、macOS 保留打包前自檢（Run #52321411133 全綠）。
 
-**下一步**：待使用者指定後續批次（Top 6 優化、或將 `vboys60-dev/scope-gui` 併回 `main`；P1 #4/#8 待安排 InfiniiVision 與 Infiniium 上機覆驗；若要同步改 `contracts.py:224` 文件需先取得授權）。
+**下一步**：將 Top 6 併回 `main`（及決定是否 push `origin/main` 與清理暫存 worktree）；P1 #4/#8 待安排 InfiniiVision 與 Infiniium 上機覆驗；若要同步改 `contracts.py:224` 文件需先取得授權。
