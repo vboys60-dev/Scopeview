@@ -42,8 +42,8 @@ def _val(bits: list) -> int:
     return v
 
 
-def words(f: dict, bits: list[tuple[float, int]]) -> None:
-    """把 (時間, 位元) 序列切成字組並寫入 frame f。"""
+def words(f: dict, bits: list[tuple[float, int]], max_fields: int = 100_000) -> bool:
+    """把 (時間, 位元) 序列切成字組寫入 frame f；回傳是否達欄位上限。"""
     pos, payloads, first_data = 0, [], True
 
     def take(n: int) -> list | None:
@@ -54,13 +54,16 @@ def words(f: dict, bits: list[tuple[float, int]]) -> None:
         return bits[pos - n:pos]
 
     while pos < len(bits):
+        if len(f['fields']) >= max_fields:
+            reason(f, 'truncated', 'warn')
+            return True
         pre = take(2)
         if pre is None or bits[pos - 2][1] < 0:
             break
         p = _val(pre)
         if not payloads and p != 1:  # 第一個字組必為 Command（preamble 01）
             reason(f, 'hdr_preamble', 'error')
-            return
+            return False
         if p == 1 and payloads:  # CRC 字組：Token4 | CRC5
             tok, c = take(4), take(5)
             if tok is None or c is None:
@@ -74,10 +77,10 @@ def words(f: dict, bits: list[tuple[float, int]]) -> None:
                 reason(f, 'hdr_preamble', 'error')
             elif not ct['ok']:
                 reason(f, 'hdr_crc', 'error')
-            return
+            return False
         if p == 0:
             reason(f, 'hdr_preamble', 'error')
-            return
+            return False
         body, par = take(16), take(2)
         if body is None or par is None:
             break
@@ -95,32 +98,46 @@ def words(f: dict, bits: list[tuple[float, int]]) -> None:
         if kind == 'hdr_data':
             if first_data and p == 3:  # 第一個 Data 的 preamble 11＝NACK
                 reason(f, 'hdr_nack', 'warn')
-                return
+                return False
             if not first_data and p == 2:  # 後續 Data 的 preamble 10＝中止
-                return
+                return False
             first_data = False
     reason(f, 'truncated', 'warn')
+    return False
 
 
-def apply(res: dict, scl: Edges, sda: Edges) -> dict:
+def apply(res: dict, scl: Edges, sda: Edges, max_fields: int = 100_000) -> dict:
     """對 decode() 結果中 HDR-DDR 區段（label 以 'HDR-DDR' 起頭）解字組。"""
     bt, bv = [res['bits_t']], [res['bits_v']]
-    for f in res['frames']:
-        if f['kind'] != 'hdr' or not f['label'].startswith('HDR-DDR'):
-            continue
-        m = (scl.time > f['t0']) & (scl.time < f['t1']) & ~scl.resync & (scl.value >= 0)
-        ts = scl.time[m]
-        if len(ts) == 0:
-            continue
-        v = levels_at(sda, ts, res['t1'])
-        f['label'] = 'HDR-DDR 區段'
-        words(f, [(float(t), int(b)) for t, b in zip(ts, v)])
-        bt.append(ts)
-        bv.append(v.astype(np.int8))
+    count = 0
+    for i, f in enumerate(res['frames']):
+        available = max_fields - count
+        halted = len(f['fields']) > available
+        if halted:
+            f['fields'] = f['fields'][:available]
+        elif f['kind'] == 'hdr' and f['label'].startswith('HDR-DDR'):
+            m = (scl.time > f['t0']) & (scl.time < f['t1']) & ~scl.resync & (scl.value >= 0)
+            ts = scl.time[m]
+            if len(ts):
+                v = levels_at(sda, ts, res['t1'])
+                f['label'] = 'HDR-DDR 區段'
+                halted = words(f, [(float(t), int(b)) for t, b in zip(ts, v)], available)
+                bt.append(ts)
+                bv.append(v.astype(np.int8))
+        count += len(f['fields'])
+        if halted:
+            reason(f, 'truncated', 'warn')
+            res['t1'] = f['t1'] = f['fields'][-1]['t1'] if f['fields'] else f['t0']
+            res['frames'] = res['frames'][:i + 1]
+            res['truncated'] = True
+            res['warnings'].append(f'事件超過上限，只解到 t={res["t1"]:.12g}')
+            break
     if len(bt) > 1:  # 位元序列合併後依時間排序
         t, v = np.concatenate(bt), np.concatenate(bv)
         order = np.argsort(t, kind='stable')
         res['bits_t'], res['bits_v'] = t[order], v[order]
+    keep = res['bits_t'] <= res['t1']
+    res['bits_t'], res['bits_v'] = res['bits_t'][keep], res['bits_v'][keep]
     return res
 
 

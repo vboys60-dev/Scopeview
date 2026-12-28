@@ -105,7 +105,12 @@ def quality() -> None:
     r = dec.decode_waveforms(t, v, np.full_like(v, 3.3), baud=9600)
     assert not r['ok'] and 'RX' in r['reason'] and '；請改用手動門檻' in r['reason']
     r = dec.decode_waveforms(*render(a, fs=9600 * 6), baud=9600)
-    assert any('取樣不足' in w for w in r['warnings'])
+    assert sum('取樣不足' in w for w in r['warnings']) == 1
+    v = np.repeat([3.3, 3.3, 0., 3.3, 0., 3.3, 0., 3.3, 0., 3.3, 0., 3.3, 3.3], 6)
+    t = np.arange(len(v)) / (9600 * 6)
+    e = to_edges(t, v, 1., 2.)
+    assert e.min_run == 6
+    assert any('取樣不足' in w for w in dec.run({'tx': e}, t1=float(t[-1]), baud=9600)['warnings'])
     for bad in ({}, {'baud': 0}, {'baud': float('nan')}, {'baud': True}, {'baud': 9600, 'stop': 1.5},
                 {'baud': 9600, 'bits': 4}, {'baud': 9600, 'parity': 'Z'},
                 {'baud': 9600, 'invert': 1}, {'baud': 9600, 'extra': 1}, None):

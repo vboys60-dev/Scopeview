@@ -57,6 +57,13 @@ def decode(frame: dict | list[int], *, data_bitrate: float | None = 2000000) -> 
 
 
 def vectors() -> None:
+    # 0.8 T 在 87.5% 取樣前已結束；低取樣點仍須保留 0.75 T 門檻。
+    for width, sp in ((.8, 87.5), (.7, 50), (.7, 62.5)):
+        T = 2e-6
+        e = logic.Edges(np.array([0., 14 * T, (14 + width) * T]), np.array([0, 1, 0]),
+                        np.array([True, False, False]), [], 0, 0, False)
+        r = can_decode.run({'can': e}, t1=40 * T, bitrate=500000, sample_point=sp)
+        assert not r['frames'] and not len(r['bits_t']), (width, sp, r)
     hand = [int(x) for x in WIRE]
     f = decode(hand)['frames'][0]
     assert f['kind'] == 'fd' and f['addr'] == 0x123 and not f['reasons']
