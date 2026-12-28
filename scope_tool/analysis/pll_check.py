@@ -73,12 +73,17 @@ def run() -> None:
         assert r.valid[:29000].sum() > 5000 and r.valid[-1]
         if relock:
             assert not r.valid[30000:32000].any() and r.diag["long_gaps"] == 1
-            assert r.seg[-1] == 1
+            assert r.seg[29999] == 0 and r.seg[30000] == r.seg[30001] == r.seg[-1] == 1
     # 階躍：0.2 UI 為暫態不重鎖；0.6 UI 排除並重鎖，不輸出一串小 TIE
     r = pll.track(edges(prbs_runs(rng, 60000), step=(30000, 0.2)), R)
     assert r.ok and r.diag["relocks"] == 0 and abs(r.tie_all[30000] * R - 0.2) < 1e-3
     r = pll.track(edges(prbs_runs(rng, 60000), step=(30000, 0.6)), R)
     assert r.diag["relocks"] >= 1 and not r.valid[30000] and r.seg[-1] >= 1
+    assert r.seg[30000] == r.seg[29999] + 1 == r.seg[30001]
+    # 非遞增時間同樣在重設當緣立即換段。
+    for times in ([0., 1., 1., 2.], [0., 1., 0.5, 1.5]):
+        r = pll.track(np.array(times) / R, R)
+        assert r.seg.tolist() == [0, 0, 1, 1] and r.diag["relocks"] == 1
     # 捕獲邊界：±1000 ppm 可鎖；2000 ppm、1% 不納入保證（不得宣稱有效鎖定）
     for ppm in (1400, 2000, 10000):
         r = pll.track(edges(prbs_runs(rng, 60000), ppm), R)

@@ -73,6 +73,7 @@ def track(times: np.ndarray, rate: float, bw: float | None = None) -> Track:
         nonlocal qi, qf, tp, sid, locked, seg_t
         qi, qf, tp, locked, seg_t = qi + int(np.rint(x + qf)), 0.0, t[k], False, t[k]
         sid += 1
+        seg[k] = sid
         diag["relocks"] += 1
         win.clear()
 

@@ -68,7 +68,7 @@ def _read_bin(path: Path) -> list[Waveform]:
 def _read_csv(path: Path) -> list[Waveform]:
     """讀取本工具格式的 CSV 檔案。格式：Time(s),CH1(V),CH2(V),... """
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:
             reader = csv.reader(f)
             header = next(reader, None)
             if not header or header[0] != "Time(s)":
@@ -188,6 +188,14 @@ def _self_check() -> None:
         assert len(wf[0].time) == 3, f"CSV：點數錯誤"
         assert abs(wf[0].time[0] - 0.0) < 1e-12 and abs(wf[0].time[-1] - 2e-6) < 1e-12
         assert abs(wf[0].voltage[0] - 1.0) < 1e-12
+
+        # UTF-8 BOM 不應成為時間欄名的一部分。
+        bom_file = tmpdir / "bom.csv"
+        bom_file.write_bytes(b"\xef\xbb\xbf" + csv_file.read_bytes())
+        bom = read_waveform_file(bom_file)
+        assert [w.channel for w in bom] == [w.channel for w in wf]
+        assert all(np.array_equal(a.time, b.time) and np.array_equal(a.voltage, b.voltage)
+                   for a, b in zip(bom, wf))
 
         # 測試 2：HDF5（含 /ScopeTool）
         h5_file = tmpdir / "test.h5"

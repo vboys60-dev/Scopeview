@@ -222,9 +222,9 @@ class Api:
                 except Exception as e:  # noqa: BLE001
                     raise ScopeError(f"查詢 *IDN? 失敗：{e}") from e
                 model = registry.parse_idn(idn)[1]
-                ov = override
-                if ov is None and self._cfg.get("series_overrides", {}).get(model):
-                    ov = Series(self._cfg["series_overrides"][model])
+                with self._lock:
+                    saved = self._cfg.get("series_overrides", {}).get(model)
+                ov = override if override is not None else Series(saved) if saved else None
                 d = registry.driver_for(res, idn, override=ov)
             except Exception:
                 res.close()
