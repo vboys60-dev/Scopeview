@@ -33,6 +33,7 @@ def run(edges: dict[str, Edges], *, t1: float | None = None, max_frames: int = 1
     if cuts:
         end = min(end, *cuts)
     cs, clk = edges['cs'], edges['clk']
+    lost = clk.time[clk.value < 0]
     spans, start, first = [], None, False
     for tm, value, resync in zip(cs.time, cs.value, cs.resync):
         if tm > end:
@@ -56,7 +57,7 @@ def run(edges: dict[str, Edges], *, t1: float | None = None, max_frames: int = 1
             break
         # 時脈缺樣後無法確認字組對齊，等下一次 CS 交易才恢復。
         gaps = [g0 for g0, g1 in clk.unknown if g0 < b and g1 > a]
-        gaps += list(clk.time[(clk.time >= a) & (clk.time < b) & (clk.value < 0)])
+        gaps += list(lost[(lost >= a) & (lost < b)])
         if gaps:
             b, cut, last = max(a, min(gaps)), True, False
         ts = sample[(sample >= a) & ((sample <= b) if last else (sample < b))]

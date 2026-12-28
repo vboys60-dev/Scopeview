@@ -95,16 +95,17 @@ def vectors() -> None:
 def boundaries() -> None:
     for sop in ('SOP', 'Hard Reset', 'Cable Reset'):
         codes = syn.symbols(0x0141) if sop == 'SOP' else list(next(k for k, v in ORDERED.items() if v == sop))
-        wave = syn.bus([syn.packet(codes)])
-        finish, _, level = wave['trans'][-1]
-        wave['trans'].append((finish + 1.6 / 300000, 'cc', level ^ 1))
-        for rate in (None, 300000):
-            r = decode(wave, rate); invariants(r)
-            f = r['frames'][0]
-            assert f['status'] == 'ok' and 'sampler' not in f['reasons'], f
-            assert abs(f['t1'] - finish) < 1e-7
-            if sop == 'SOP':
-                assert f['t1'] == next(x['t1'] for x in f['fields'] if x['kind'] == 'eop')
+        for release_ui in (1.0, 1.6):
+            wave = syn.bus([syn.packet(codes)])
+            finish, _, level = wave['trans'][-1]
+            wave['trans'].append((finish + release_ui / 300000, 'cc', level ^ 1))
+            for rate in (None, 300000):
+                r = decode(wave, rate); invariants(r)
+                f = r['frames'][0]
+                assert f['status'] == 'ok' and 'sampler' not in f['reasons'], f
+                assert abs(f['t1'] - finish) < 1e-7
+                if sop == 'SOP':
+                    assert f['t1'] == next(x['t1'] for x in f['fields'] if x['kind'] == 'eop')
     # Unchunked 長度含兩位元組擴充標頭；Chunked 的 Data Size 是總訊息長度。
     for chunked in (False, True):
         ext = (0x8000 | 100) if chunked else 5
@@ -158,6 +159,7 @@ def mutations() -> None:
                ('CRC 位元組順序', "int.from_bytes(raw[offset:needed], 'little')", "int.from_bytes(raw[offset:needed], 'big')"),
                ('BMC 門檻', '.75 * ui', '.5 * ui'),
                ('UI 跟隨', 'ui = .9 * ui + .1 * duration', 'ui = 1 / 300000'),
+               ('EOP 截止', "f['t1'] = ts[pos] if eop_pos is not None else ts[-1]", "f['t1'] = ts[-1]"),
                ('EOP 後取樣', 'failed and eop_pos is None', 'failed'),
                ('Extended 分塊', 'if not ext & 0x8000:', 'if ext & 0x8000:'),
                ('截止邊沿', ' & (e.time <= end)', ''),
