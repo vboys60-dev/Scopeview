@@ -211,7 +211,7 @@ def run(edges: dict[str, Edges], *, t1: float | None = None, max_frames: int = 1
             found.append((f, []))
         else:
             i = item[1]
-            if float(b.de[i]) - float(b.ds[i]) < .75 * T and not b.dopen[i]:  # SOF 取樣點仍是隱性＝毛刺
+            if float(b.de[i]) - float(b.ds[i]) < max(.75, b.sp) * T and not b.dopen[i]:  # SOF 至少持續 0.75 T 且涵蓋取樣點
                 t, mode = float(b.de[i]), 'idle'
                 continue
             fd = (1 / o['data_bitrate'], o['data_sample_point'] / 100) if o['data_bitrate'] else None

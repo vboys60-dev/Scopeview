@@ -254,7 +254,7 @@ def decode(scl: Edges, sda: Edges, *, t1: float | None = None,
         d.warnings.append(f'邊沿超過上限，只解到 t={end:.12g}')
     return hdr_apply(dict(frames=d.frames, bits_t=np.array([b[0] for b in d.bits]),
                 bits_v=np.array([b[1] for b in d.bits], dtype=np.int8), addresses=d.addresses,
-                warnings=d.warnings, truncated=d.truncated or bool(cuts), t1=end), scl, sda)
+                warnings=d.warnings, truncated=d.truncated or bool(cuts), t1=end), scl, sda, max_fields=max_fields)
 
 
 def decode_waveforms(t: np.ndarray, scl: np.ndarray, sda: np.ndarray, *,

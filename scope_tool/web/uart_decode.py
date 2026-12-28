@@ -185,6 +185,8 @@ def run(edges: dict[str, Edges], *, t1: float | None = None, max_frames: int = 1
     for lane in ('tx', 'rx'):
         if lane not in edges:
             continue
+        if 0 < edges[lane].min_run < 8:
+            warnings.append('取樣不足（每位元少於 8 點）')
         records, ws, hit = _lane(edges[lane], lane, end, o, max_fields + max_frames + 1)
         warnings.extend(ws)
         if hit:
@@ -276,8 +278,6 @@ def decode_waveforms(t: np.ndarray, tx: np.ndarray, rx: np.ndarray | None = None
         edges[lane] = to_edges(t, v, *th, max_edges=max_edges)
     opts.setdefault('t1', float(t[-1]))
     result = run(edges, **opts)
-    if np.max(np.diff(t)) * opts['baud'] > 1 / 8:
-        result['warnings'].append('取樣不足（每位元少於 8 點）')
     return dict(ok=True, reason=None, thresholds=used, **result)
 
 

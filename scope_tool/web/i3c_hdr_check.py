@@ -81,6 +81,17 @@ def vectors() -> None:
     inspect(words, [], ['hdr_preamble'], bits='10' + raw[2:], addr=None, rw=None)
     inspect(words, fields[:1], ['hdr_preamble'], bits=raw[:20] + '00' + raw[22:])
     inspect(words, fields[:1], ['truncated'], bits=raw[:27])
+    for limit in (3, 4, 5):  # 開場 SDR 兩欄也計入全域上限；CRC 也不得超額。
+        capped = run(Bus().hdr_ddr(multi), max_fields=limit)
+        hdr = capped['frames'][-1]
+        assert capped['truncated'] and capped['warnings'] and 'truncated' in hdr['reasons']
+        assert sum(len(x['fields']) for x in capped['frames']) == limit
+        assert [(x['kind'], x['value']) for x in hdr['fields']] == vals[:limit - 2]
+        assert capped['t1'] == hdr['t1'] == hdr['fields'][-1]['t1']
+        assert all(t <= capped['t1'] for t in capped['bits_t'])
+    capped = run(Bus().hdr_ddr(words).hdr_ddr(words), max_fields=8)
+    assert capped['truncated'] and sum(len(f['fields']) for f in capped['frames']) == 8
+    assert [len(f['fields']) for f in capped['frames'] if f['kind'] == 'hdr'] == [3, 1]
     f = run(Bus().hdr(mode=1))['frames'][1]
     assert not f['fields'] and '未解碼' in f['label']
 
@@ -91,7 +102,8 @@ def mutations() -> None:
         ('P0 未反相', 'parity', lambda v: (parity(v)[0], parity(v)[1] ^ 1)),
         ('CRC 初值為零', 'crc5', lambda values: independent_crc(values, initial=0)),
         ('CRC 含前導碼', 'crc5', lambda values: independent_crc(values, pres=[1] + [2] * (len(values) - 1))),
-        ('僅取上升沿', 'words', lambda f, bits: words(f, bits[1::2])),
+        ('僅取上升沿', 'words', lambda f, bits, max_fields: words(f, bits[1::2], max_fields)),
+        ('忽略欄位上限', 'words', lambda f, bits, max_fields: words(f, bits)),
     ]
     for name, attr, replacement in variants:
         original = getattr(i3c_hdr, attr)
