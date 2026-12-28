@@ -190,6 +190,23 @@ import { runSemantics } from "./l0_sem.mjs";
   console.error = ce;
 }
 
+// ---- 去重表：只淘汰已完成的 Promise；同一工作代號的多個等待者都要收到結果 ----
+{
+  const t = { calls: 0, ids: [], async rpc(m) { if (m === "get_state") return { ok: true, result: { seq: 0 } }; t.calls++; return { ok: true, result: { job: t.ids.shift() } }; }, subscribe(h) { t.handler = h; } };
+  const b = makeBridge(t, true, { dedupeMax: 1 }), end = (seq, id, ok = true) => t.handler({ seq, type: "job", id, ok, result: id, error: { code: "SCOPE_ERROR", message: "壞" } });
+  const within = (p) => Promise.race([p, sleep(200).then(() => "HANG")]);
+  t.ids.push("A", "B"); const a = b.job("x", {}, { requestId: "a" }), bb = b.job("x", {}, { requestId: "b" });
+  assert.equal(b.job("x", {}, { requestId: "a" }), a, "進行中的項目不得被淘汰");
+  await sleep(1); assert.equal(t.calls, 2); end(1, "A"); end(2, "B");
+  assert.deepEqual([await within(a), await within(bb)], ["A", "B"]);
+  assert.equal(b.job("x", {}, { requestId: "b" }), bb); // 已完成者受上限淘汰：留最新完成的 1 筆
+  t.ids.push("A2"); const a2 = b.job("x", {}, { requestId: "a" }); assert.notEqual(a2, a); await sleep(1); end(3, "A2"); await a2;
+  t.ids.push("S", "S"); const s1 = b.job("x", {}), s2 = b.job("x", {}); await sleep(1); end(4, "S");
+  assert.deepEqual([await within(s1), await within(s2)], ["S", "S"], "同一工作代號的等待者都要 resolve");
+  t.ids.push("F", "F"); const f = [b.job("x", {}), b.job("x", {})].map((p) => within(p.catch((e) => e.code))); await sleep(1); end(5, "F", false);
+  assert.deepEqual(await Promise.all(f), ["SCOPE_ERROR", "SCOPE_ERROR"]);
+}
+
 await runSemantics();
 
 console.log("l0 self-check OK");

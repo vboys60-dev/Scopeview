@@ -1,5 +1,6 @@
 // 波形擷取頁（對應 ui/tab_capture.py）。檔案格式固定 HDF5（契約 capture 無格式參數）。
 // 純邏輯（記憶體估算、警示、文案）匯出供 l3_check.mjs 驗證；mount 才碰 DOM。
+import { savedText } from "./tab_screenshot.js";
 
 export const BYTES_PER_POINT = 16; // 每通道每點約 16 B（float64 時間＋float32 值，沿用規劃書 4×100M≈6.4 GB）
 export const WARN_BYTES = 2e9;     // ≥2 GB：提醒
@@ -36,7 +37,7 @@ export function validate({ connected, channels, maxPoints, points, dir }) {
   if (!dir) return "請選擇存檔資料夾。";
   return null;
 }
-export const doneText = (r) => `已存檔：${r.path}` + (r.got_points < r.requested ? `（示波器實際只有 ${r.got_points} 點，時基調慢可增加）` : "");
+export const doneText = (r) => savedText(r.path) + (r.got_points < r.requested ? `（示波器實際只有 ${r.got_points} 點，時基調慢可增加）` : "");
 
 const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 
