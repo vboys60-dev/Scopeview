@@ -226,3 +226,9 @@ GitHub 封裝（2026-11-14，使用者「在 github 上封裝 windows 執行檔�
 - 解凍並授權：`storage/{csv_export,writer,reader}.py`、`analysis/{deembed,deembed_check}.py`（`MAX_NFFT=2^26`）、`instruments/{base,base_check,infiniivision,infiniium}.py`；登記新檔 `instruments/{infiniivision_check,infiniium_check}.py`（T2／T3）；L1b `web/{i3c_events,i3c_check,usbpd_decode,usbpd_check,espi_decode,espi_check}.py`；文件 `HANDOFF.md`、`docs/驗證.md`、`docs/離線分析功能規格.md`（USB PD 節）。
 - 硬規則 8 例外：`INKSaver`、`MESSage:CLEar`、`*CLS` 不等 `*OPC?`。
 - 舊 CSV 本次不做相容；`#4`/`#8` 未上機前標註 `# 待真機驗證`；非 vendor 檔 ≤300 行。
+
+## P2 修正授權（2026-12-28，使用者確認全照建議開工；審查一律 Claude Code Opus High；Qt `ui/*`、契約、`contracts.py`、`config.py`、`analysis/deembed.py` 不動）
+- 解凍並授權：`analysis/{measure_marks,pll,pll_check}.py`、`storage/reader.py`；L1a `web/jobs.py`、`web/api.py`（僅 `connect` 讀設定，行數不增）；登記新檔 `web/jobs_check.py`（L8，由 `jobs.py` 入口呼叫）。
+- L1b `web/{analysis_api,analysis_slots,analysis_fft,analysis_export,analysis_decode,analysis_more_check,can_decode,can_fd_check,uart_decode,uart_check,i3c_hdr,i3c_hdr_check}.py`、`web/i3c_decode.py`（僅傳入上限，行數不增）。
+- L4 `fftpane.js`；L5 `slots.js`、`measure.js`、`chanbar.js`；L8 `slot_check.mjs`。新 store command `measure.refresh`，不新增 store 鍵。
+- 文件 `HANDOFF.md`、`docs/驗證.md`、`docs/離線分析功能規格.md`（含上輪 `docs/驗證.md` 兩處小修）。排除 #9 與 #7 的 `-1` 檢查。非 vendor 檔 ≤300 行（`api.py` 維持 326）。
