@@ -74,12 +74,14 @@ class InfiniiumDriver(SCPIDriver):
         """查詢硬體最大可取點數。
 
         :ACQuire:POINts:MAXimum? 已在 MXR254B 驗證。
+        # 待真機驗證：無效點數回覆的錯誤處理。
         """
+        cmd = ":ACQuire:POINts:MAXimum?"
         try:
-            resp = self._query(":ACQuire:POINts:MAXimum?")
-            return int(float(resp.strip()))
-        except Exception:
+            resp = self._query(cmd)
+        except ScopeError:
             return 4_000_000
+        return self._parse_int(cmd, resp, allow_float=True)
 
     def capture(
         self, channels: list[str], points: int, retrigger: bool
@@ -95,7 +97,8 @@ class InfiniiumDriver(SCPIDriver):
 
         with self._timeout(60000):
             self._prepare_capture(retrigger)
-            record_points = int(float(self._query(":WAVeform:POINts?")))
+            cmd = ":WAVeform:POINts?"
+            record_points = self._parse_int(cmd, self._query(cmd), allow_float=True)  # 待真機驗證
             if record_points > points:
                 raise ScopeError(
                     f"目前記錄 {record_points} 點，超過設定的 {points} 點；"

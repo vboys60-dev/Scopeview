@@ -107,6 +107,23 @@ def _self_check() -> None:
     j2 = Jobs()
     j2._inst_lock.acquire()
     assert j2.close(lambda: None, 0.2) is False
+    j3 = Jobs()
+    release = threading.Event()
+    closed = threading.Event()
+    results = []
+
+    def blocked_close() -> None:
+        results.append(j3.close(lambda: release.wait(5), 0.05))
+        closed.set()
+
+    closer = threading.Thread(target=blocked_close, daemon=True)
+    closer.start()
+    try:
+        assert closed.wait(1), "VISA 清理逾時後仍在等待儀器執行緒"
+        assert results == [False] and not j3.busy
+    finally:
+        release.set()
+        closer.join(2)
     # 事件環形緩衝與 long-poll 逾時
     for _ in range(RING_SIZE + 10):
         j.events.emit({"type": "driver"})
