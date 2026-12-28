@@ -174,6 +174,24 @@ def _atomic_check(source: Path, out: Path) -> None:
         assert set(out.iterdir()) == before
 
 
+def _row_identity_check(source: Path, out: Path) -> None:
+    a = Analysis()
+    a.open_waveform(str(source))
+    m = a.measure([dict(channel="CHAN1", name="Vmax"), dict(channel="CHAN1", channel2="CHAN9", name="電壓比")],
+                  None, {}, "10/50/90 %")
+    good = m["results"]
+    assert good[0]["ok"] and not good[1]["ok"]  # 後端正常回傳的失敗列仍可匯出
+    assert Path(a.export_measurements(good, m["gen"], m["revision"], str(out))["path"]).exists()
+    forged = [[{}, {}], good[::-1], [good[0], None]]
+    for i, key, value in ((0, "channel", "CHAN2"), (1, "channel2", "CHAN2"), (0, "name", "Vmin"),
+                          (0, "ok", False), (1, "ok", True), (0, "revision", None), (1, "revision", m["revision"] - 1)):
+        rows = [dict(r) for r in good]
+        rows[i][key] = value
+        forged.append(rows)
+    for rows in forged:
+        _raises(StaleError, lambda: a.export_measurements(rows, m["gen"], m["revision"], str(out)))
+
+
 def _backend_check() -> None:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -183,6 +201,7 @@ def _backend_check() -> None:
         _state_check(source, out)
         _race_check(source)
         _atomic_check(source, out)
+        _row_identity_check(source, out)
 
 
 def _self_check() -> None:

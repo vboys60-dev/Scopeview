@@ -35,6 +35,7 @@ assert.equal(single.marks[1][0]-single.marks[0][0],single.stats.current);
 assert.equal(singleResult({name:'上升邊緣計數',channel:'A',track:true},t,v,[10,50,90],{},meas,0).marks,null);
 const { createStore } = await import('./store.js');
 const { createMeasure } = await import('./measure.js');
+const { rowState, exportable } = await import('./results.js');
 const { createController } = await import('./cursors.js');
 const { createFft } = await import('./fft_runner.js');
 const { alignSlot } = await import('./slots.js');
@@ -75,6 +76,8 @@ const reply = (value) => ({ gen:1, revision:1, results:[{ ok:true, stats:{ curre
   await change('t4','t5'); b.sent[2].reject(new Error('boom')); await wait();
   assert.equal(b.sent.length,4,'失敗後放行'); assert.equal(b.sent[3].args.threshold,'t5');
   b.sent[3].reject(new Error('boom')); await wait(); assert.equal(row().reason,'boom','不卡在「…」');
+  const failed = () => { const st = s.get(); assert.equal(rowState(st.measurements[0],st.file),'fail'); assert.equal(exportable(st.measurements,st.file),null,'RPC 失敗不得匯出舊快照'); };
+  failed();
   await change('t6'); assert.equal(b.sent.length,5);
   // 對齊主檔直接送 measure，不受面板在途限制，也不影響面板結果
   const align = alignSlot({store:s,bridge:b,ui:{toast:t => toasts.push(t)}},'Mem1.A');
@@ -111,5 +114,15 @@ const reply = (value) => ({ gen:1, revision:1, results:[{ ok:true, stats:{ curre
     p.on = true; f.ensure(); await wait(); assert.equal(b.sent.length,n + 1,'重開後可送');
     b.sent[n].reject(new Error('after')); await wait(); assert.deepEqual(errors.at(-1),['after',false]);
   }
+}
+{
+  const s = createStore(), b = pendingBridge();
+  s.set({file:{gen:1},channels:[{name:'A'}]},'program');
+  const m = createMeasure({store:s,bridge:b,appState:{}},{delay:1});
+  m.add('Vmax','A',true); await wait(); b.sent[0].resolve(reply(1)); await wait();
+  m.add('Vmin','A',true); await wait(); b.sent[1].resolve(reply(1)); await wait(); // 回應缺第二列
+  const st = s.get();
+  assert.equal(rowState(st.measurements[1],st.file),'fail'); assert.equal(st.measurements[1].result.reason,'沒有結果');
+  assert.equal(exportable(st.measurements,st.file),null,'缺結果不得匯出');
 }
 console.log('single in-flight self-check OK');

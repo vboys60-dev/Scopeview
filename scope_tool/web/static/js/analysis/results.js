@@ -20,6 +20,7 @@ export function rowState(e, file) {
 export function exportable(list, file) {
   if (!file || !list.length || list.some((e) => rowState(e, file) === "pending")) return null;
   const { gen, revision } = list[0].result;
+  if (!Number.isInteger(revision) || revision <= 0) return null; // 量測失敗列沒有後端快照
   return list.every((e) => e.result.gen === gen && e.result.revision === revision) ? { gen, revision, rows: list.map((e) => e.result) } : null;
 }
 export const STAT_KEYS = ["current", "mean", "min", "max", "range", "std"];

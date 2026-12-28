@@ -162,11 +162,18 @@ const field = (label, ctl) => { const f = h('label', 'field', label + ' '); f.ap
 
 /** 「匯出報告」：量測計算中／過期時擋下；對話框填標題、DUT、備註與曲線區配色後寫到來源檔資料夾。modal 沿用工具列的對話框。 */
 export async function exportReport(ctx, root, modal) {
-  const { store, bridge, ui } = ctx, stale = () => { const s = store.get(); return !!s.measurements.length && !exportable(s.measurements, s.file); };
+  const { store, bridge, ui } = ctx;
+  // 不可匯出時回傳原因（量測失敗／計算中），可匯出回 null。
+  const blocked = () => {
+    const s = store.get();
+    if (!s.measurements.length || exportable(s.measurements, s.file)) return null;
+    const bad = s.measurements.find((e) => e.result && e.result.gen === s.file?.gen && !(e.result.revision > 0));
+    return bad ? `量測失敗（${bad.result.reason}），請重新量測後再匯出` : '量測計算中或結果已過期，請稍後再匯出';
+  };
   const f = store.get().file;
   if (!f) return;
   try { mainVisible(root.querySelector('.analysis__main canvas')); } catch (e) { return ui.toast(e.message, 'error'); }
-  if (stale()) return ui.toast('量測計算中或結果已過期，請稍後再匯出', 'error');
+  if (blocked()) return ui.toast(blocked(), 'error');
   const stem = f.path.split(/[\\/]/).pop().replace(/\.[^.]*$/, '');
   const o = await modal('匯出報告', (b) => {
     const title = h('input', 'input'), dut = h('input', 'input'), note = h('textarea', 'input'), color = h('select', 'select');
@@ -181,11 +188,11 @@ export async function exportReport(ctx, root, modal) {
   const key0 = reportKey(store.get());
   const dir = await ui.pickPath(ctx, 'folder', f.path.replace(/[\\/][^\\/]*$/, ''));
   if (!dir) return;
-  if (store.get().file?.gen !== f.gen || stale()) return ui.toast('檔案或量測已變更，請重新匯出', 'error');
+  if (store.get().file?.gen !== f.gen || blocked()) return ui.toast(blocked() ?? '檔案或量測已變更，請重新匯出', 'error');
   try {
     const html = buildReport(await collectReport(ctx, root, o));
     if (!sameKey(key0, reportKey(store.get()))) return ui.toast('畫面或解碼結果已變更，請重新匯出', 'error');
-    if (stale()) return ui.toast('檔案或量測已變更，請重新匯出', 'error');
+    if (blocked()) return ui.toast(blocked(), 'error');
     const r = await bridge.call('export_report', { html, directory: dir });
     ui.toast(`已匯出：${r.path}`, 'ok', 6000);
   } catch (e) { if (e?.code === 'REPORT_BUSY') ui.toast(e.message, 'error'); else ui.showError(e, '匯出報告失敗'); }

@@ -117,4 +117,10 @@ assert.equal((await collectReport({ store,fmt:{ fmt:F } },mainRoot,{ title:'t' }
 await exportReport(ctx,mainRoot,async () => { main.dataset.pending = '1'; return { title:'測試' }; });
 assert.equal(calls.length,1); assert.match(toasts.at(-1)[0],/尚未載入完成/);
 delete globalThis.requestAnimationFrame;
+// 量測不可匯出時，提示要分得出「量測失敗」與「計算中」。
+for (const [result, pattern] of [[null, /計算中/], [{ ok:false, stats:null, reason:'boom', gen:1, revision:null }, /量測失敗.*boom/]]) {
+  store.set({ measurements:[{ id:1, result }] });
+  await exportReport(ctx,root,async () => { assert.fail('不應開啟對話框'); });
+  assert.match(toasts.at(-1)[0],pattern); assert.equal(calls.length,1);
+}
 console.log('report P4 self-check OK');

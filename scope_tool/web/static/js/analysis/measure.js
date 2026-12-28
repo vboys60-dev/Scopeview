@@ -35,7 +35,7 @@ function hookWindow(hooks) {
 
 export function createMeasure({ store, bridge, appState }, { delay = 150, onError = () => {} } = {}) {
   const dual = name => (appState?.catalog?.measurements ?? []).some(m => m.name === name && m.sources === 2);
-  let token = 0, timer = null, nextId = 1, lastRev = 0;
+  let token = 0, timer = null, nextId = 1;
   // 最多 1 件在途；在途期間只記待送旗標，完成（成功或失敗）後以最新狀態送下一件。
   let busy = false, queued = false;
   const ctl = {};
@@ -72,14 +72,14 @@ export function createMeasure({ store, bridge, appState }, { delay = 150, onErro
       }));
       const r = await bridge.job("measure", { entries, range: rangeOf(st), dx: dxOf(st.channels), threshold: st.threshold });
       if (my !== token || store.get().file?.gen !== gen || r.gen !== gen) return; // 過期丟棄
-      results = r.results; lastRev = r.revision;
+      results = r.results;
     } catch (e) {
       if (my !== token) return;
       onError(e);
-      results = list.map(() => failure(e.message, gen, lastRev));
+      results = list.map(() => failure(e.message, gen, null));
     }
-    // 前端自產的失敗列帶目前 gen／revision，rowState 才會視為「失敗」而非計算中，匯出也不被鎖
-    const byId = new Map(list.map((e, i) => [e.id, results[i] ?? failure("沒有結果", gen, lastRev)]));
+    // 前端自產的失敗列帶目前 gen（rowState 視為「失敗」而非計算中），但 revision 為 null：沒有對應的後端快照，匯出鎖住。
+    const byId = new Map(list.map((e, i) => [e.id, results[i] ?? failure("沒有結果", gen, null)]));
     const names = new Set(st.channels.map(c => c.name));
     setEntries(store.get().measurements.map(e => {
       const result = byId.get(e.id), deleted = !names.has(e.channel) || (dual(e.name) && !names.has(e.channel2));
