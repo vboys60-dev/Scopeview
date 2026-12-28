@@ -1,12 +1,14 @@
 """De-embedding 1a 合成驗收與可選 H5 回歸；只用 numpy 做數值計算。"""
 from __future__ import annotations
 
+from contextlib import ExitStack
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 
 import numpy as np
 
-from scope_tool.analysis.deembed import apply_h, deembed
+from scope_tool.analysis.deembed import MAX_NFFT, apply_h, deembed
 from scope_tool.analysis.filter import lowpass
 from scope_tool.analysis.measure import uniform_dt
 from scope_tool.analysis.touchstone import _write_s2p
@@ -26,7 +28,45 @@ def _lag(actual: np.ndarray, reference: np.ndarray) -> int:
     return i if i <= n // 2 else i - n
 
 
+def _allocation_check() -> None:
+    """攔截 FFT 頻格、轉換與補長，確認超限輸入在配置前拒絕。"""
+    assert MAX_NFFT == 1 << 26
+    t = np.arange(33) * 1e-9
+    v = np.ones_like(t)
+    f = np.linspace(0., 1e-9, 17)
+    for delay in (1e9, -1e9):
+        h = np.exp(-2j * np.pi * f * delay)
+        with ExitStack() as stack:
+            guards = [stack.enter_context(patch(target, side_effect=AssertionError("不應配置 FFT")))
+                      for target in ("numpy.fft.rfftfreq", "numpy.fft.rfft", "numpy.fft.irfft", "numpy.pad")]
+            try:
+                apply_h(t, v, f, h)
+            except ScopeError as exc:
+                assert "記錄太短" in str(exc), str(exc)
+            else:
+                raise AssertionError("超大延遲應拒絕")
+            assert all(guard.call_count == 0 for guard in guards)
+    # 縮小上限以使用真實小陣列驗證 4 倍補長及 2 次方進位，不冒 OOM 風險。
+    f = np.array([0., .5e9])
+    h = np.ones(2, complex)
+    with patch("scope_tool.analysis.deembed.MAX_NFFT", 128):
+        out, _ = apply_h(t[:32], v[:32], f, h)
+        assert np.allclose(out, v[:32])  # nfft 等於上限仍可使用。
+        with ExitStack() as stack:
+            guards = [stack.enter_context(patch(target, side_effect=AssertionError("不應配置 FFT")))
+                      for target in ("numpy.fft.rfftfreq", "numpy.fft.rfft", "numpy.fft.irfft", "numpy.pad")]
+            try:
+                apply_h(t, v, f, h)
+            except ScopeError as exc:
+                assert "FFT 點數 256 超過上限 128" in str(exc), str(exc)
+            else:
+                raise AssertionError("超長 FFT 應拒絕")
+            assert all(guard.call_count == 0 for guard in guards)
+    print("#5 巨量正負延遲／FFT 超限於配置前拒絕；FFT 上限邊界 OK")
+
+
 def synthetic_check() -> None:
+    _allocation_check()
     dt, fc, delay = 1e-11, 4e9, 37e-11
     t = np.arange(32768) * dt
     f = np.linspace(0., .5 / dt, 32769)

@@ -11,6 +11,9 @@ from scope_tool.analysis.touchstone import read_s2p
 from scope_tool.contracts import ScopeError
 
 
+MAX_NFFT = 1 << 26
+
+
 def _phase(f: np.ndarray, h: np.ndarray) -> tuple[np.ndarray, float]:
     """鄰點主值估線性延遲，先扣除再展相；相鄰真相位差須小於 π。"""
     slope = float(np.median(np.angle(h[1:] * h[:-1].conj()) / np.diff(f)))
@@ -88,7 +91,11 @@ def apply_h(t: np.ndarray, v: np.ndarray, f: np.ndarray, H: np.ndarray, *,
     bands = _bands(f, db, max_boost_db)
     # 四倍以上 FFT 格避免雙側支撐在探測時繞回原記錄。
     delay_samples = int(np.ceil(abs(slope) / (2 * np.pi * dt)))
+    if delay_samples > len(v):
+        raise ScopeError("記錄太短，估計延遲超過原長，請取更長記錄。")
     nfft = 1 << (4 * max(len(v), delay_samples) - 1).bit_length()
+    if nfft > MAX_NFFT:
+        raise ScopeError(f"FFT 點數 {nfft} 超過上限 {MAX_NFFT}，請縮短記錄或降低取樣率。")
     grid = np.fft.rfftfreq(nfft, dt)
     gain_db = np.interp(grid, f, db)
     if max_boost_db is not None:
