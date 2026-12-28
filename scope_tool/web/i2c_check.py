@@ -146,6 +146,14 @@ def quality() -> None:
     r = run_bus(b)
     assert 'sda_glitch' in r['frames'][0]['reasons'] and 'truncated' in r['frames'][0]['reasons']
     assert r['frames'][-1]['addr'] == 0x50
+    # 低期間 SDA 連降兩次後直接 Sr，沒有 STOP，仍須解出後面的讀取。
+    b = Bus().start().byte(0xA0)
+    b.raw([(b.now + i * 1e-6, 'sda', v) for i, v in enumerate((1, 0, 1, 0), 1)])
+    b.rstart().byte(0xA1).byte(0x34, False).stop()
+    fs = run_bus(b)['frames']
+    assert [f['kind'] for f in fs] == ['write', 'read'], [f['kind'] for f in fs]
+    assert 'sda_glitch' in fs[0]['reasons'] and fs[1]['addr'] == 0x50
+    assert [x['value'] for x in fs[1]['fields']] == [0xA1, 0x34]
     r = dec.decode_waveforms(*Bus().start().byte(0xA0).stop().render(fs=500_000, tr=0))
     assert r['ok'] and any('取樣不足' in w for w in r['warnings'])
     # 邊沿上限直接傳給純函式入口，並檢查共同截止點與所有欄位。

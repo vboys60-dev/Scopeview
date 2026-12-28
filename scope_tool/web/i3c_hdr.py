@@ -106,6 +106,27 @@ def words(f: dict, bits: list[tuple[float, int]], max_fields: int = 100_000) -> 
     return False
 
 
+def _trim_addresses(res: dict) -> None:
+    """依 HDR 展開後的截止時間，還原當時可見的位址表。"""
+    end = res['t1']
+    last_use = {x['value'] >> 1: x['t1'] for f in res['frames'] for x in f['fields'] if x['kind'] == 'addr'}
+    kept = []
+    for a in res['addresses']:
+        da = a['da']
+        if a['t_from'] is None:
+            if da not in last_use:
+                continue
+        elif a['t_from'] > end:
+            continue
+        if a['t_to'] is not None and a['t_to'] > end:
+            a.update(t_to=None, note=None)
+        kept.append(a)
+        # 同號紀錄依時間排列，失效後須再觀察到才可保留下一筆。
+        if a['t_to'] is None or last_use.get(da, -np.inf) <= a['t_to']:
+            last_use.pop(da, None)
+    res['addresses'] = kept
+
+
 def apply(res: dict, scl: Edges, sda: Edges, max_fields: int = 100_000) -> dict:
     """對 decode() 結果中 HDR-DDR 區段（label 以 'HDR-DDR' 起頭）解字組。"""
     bt, bv = [res['bits_t']], [res['bits_v']]
@@ -129,6 +150,7 @@ def apply(res: dict, scl: Edges, sda: Edges, max_fields: int = 100_000) -> dict:
             reason(f, 'truncated', 'warn')
             res['t1'] = f['t1'] = f['fields'][-1]['t1'] if f['fields'] else f['t0']
             res['frames'] = res['frames'][:i + 1]
+            _trim_addresses(res)
             res['truncated'] = True
             res['warnings'].append(f'事件超過上限，只解到 t={res["t1"]:.12g}')
             break
