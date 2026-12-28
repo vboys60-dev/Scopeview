@@ -33,29 +33,38 @@ def run(edges: dict[str, Edges], *, t1: float | None = None, max_frames: int = 1
     if cuts:
         end = min(end, *cuts)
     cs, clk = edges['cs'], edges['clk']
-    spans, start = [], None
-    for tm, value in zip(cs.time, cs.value):
+    lost = clk.time[clk.value < 0]
+    spans, start, first = [], None, False
+    for tm, value, resync in zip(cs.time, cs.value, cs.resync):
         if tm > end:
             break
+        if resync and start is not None:
+            spans.append((start, float(tm), first, False, True))
+            start = None
         if value == 0 and start is None:
-            start = float(tm)
+            start, first = float(tm), bool(resync)
         elif value != 0 and start is not None:
-            spans.append((start, float(tm), start == float(cs.time[0]), False))
+            spans.append((start, float(tm), first, False, value < 0))
             start = None
     if start is not None:
-        spans.append((start, end, start == float(cs.time[0]), True))
+        spans.append((start, end, first, True, False))
     sample = clk.time[(clk.time <= end) & ~clk.resync & (clk.value == 1)]
     frames, bits_t, bits_v, warnings = [], [], [], []
     truncated, count, halt = bool(cuts), 0, False
-    for a, b, first, last in spans:
+    for a, b, first, last, cut in spans:
         if len(frames) >= max_frames:
             truncated, end = True, a
             break
+        # 時脈缺樣後無法確認字組對齊，等下一次 CS 交易才恢復。
+        gaps = [g0 for g0, g1 in clk.unknown if g0 < b and g1 > a]
+        gaps += list(lost[(lost >= a) & (lost < b)])
+        if gaps:
+            b, cut, last = max(a, min(gaps)), True, False
         ts = sample[(sample >= a) & ((sample <= b) if last else (sample < b))]
         v0, v1 = (levels_at(edges[k], ts, end) for k in ('io0', 'io1'))
         f = frame(a, 'cmd')
         f['t1'], f['i'] = b, len(frames)
-        if first or last:
+        if first or last or cut:
             reason(f, 'truncated', 'warn')
             truncated = True
         pos = 0

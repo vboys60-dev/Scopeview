@@ -58,8 +58,6 @@ def _packet(times: np.ndarray, end: float, rate: float | None) -> tuple[dict, li
         i += step
     ts.append(min(end, float(times[min(i, len(times)-1)])))
     f['t1'] = ts[-1]
-    if failed:
-        reason(f, 'sampler', 'error')
     def code(pos: int) -> int:
         return sum(bits[pos+j] << j for j in range(5))
     # ponytail: ordered set 四個 K 碼須全部正確，暫不接受四中三。
@@ -70,6 +68,8 @@ def _packet(times: np.ndarray, end: float, rate: float | None) -> tuple[dict, li
             if key in ORDERED:
                 found = (pos, ORDERED[key]); break
     if found is None:
+        if failed:
+            reason(f, 'sampler', 'error')
         reason(f, 'preamble' if len(bits) < 36 else 'bad_sop', 'error')
         return f, list(zip(ts, bits)), ui
     pos, sop = found
@@ -99,7 +99,12 @@ def _packet(times: np.ndarray, end: float, rate: float | None) -> tuple[dict, li
             if len(raw) < offset+4: break
             f['fields'].append(_field('obj', ts, spans[offset*2], spans[(offset+4)*2-1]+5,
                                       int.from_bytes(raw[offset:offset+4], 'little')))
-        needed = 2 + 4*info['count'] + 4
+        payload = 4*info['count']
+        if info['extended'] and len(raw) >= 4:
+            ext = int.from_bytes(raw[2:4], 'little')
+            if not ext & 0x8000:
+                payload = 2 + (ext & 0x1ff)
+        needed = 2 + payload + 4
         if len(raw) >= needed:
             offset = needed-4; got = int.from_bytes(raw[offset:needed], 'little')
             good = zlib.crc32(raw[:offset]) == got
@@ -113,10 +118,12 @@ def _packet(times: np.ndarray, end: float, rate: float | None) -> tuple[dict, li
             reason(f, 'bad_eop', 'error')
     else:
         reason(f, 'truncated', 'warn')
+    if failed and eop_pos is None:
+        reason(f, 'sampler', 'error')
     if eop_pos is None:
         reason(f, 'bad_eop', 'error')
     f['fields'].sort(key=lambda x: x['t0'])
-    f['t1'] = max(f['t1'], ts[pos] if pos < len(ts) else ts[-1])
+    f['t1'] = ts[pos] if eop_pos is not None else ts[-1]
     return f, list(zip(ts[:pos], bits[:pos])), ui
 
 
@@ -126,8 +133,8 @@ def run(edges: dict[str, Edges], *, t1: float | None = None, max_frames: int = 1
     if any(type(x) is not int or x < 1 for x in (max_frames, max_fields)):
         raise ValueError('事件上限須為正整數')
     e = edges['cc']; end = float(t1 if t1 is not None else e.time[-1])
-    times = e.time[(e.value >= 0) & ~e.resync]
-    groups = np.split(times, np.flatnonzero(np.diff(times) > 3 / 300000) + 1)
+    times = e.time[(e.value >= 0) & ~e.resync & (e.time <= end)]
+    groups = np.split(times, np.flatnonzero(np.diff(times) > 3 / (rate or 300000)) + 1)
     frames, wire, warnings, count, halted = [], [], [], 0, False
     for group in groups:
         if len(group) < 2: continue
