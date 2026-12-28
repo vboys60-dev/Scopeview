@@ -123,22 +123,71 @@ def _self_check():
         f"命令順序錯誤：SAVE={save_idx}, GET={get_idx}, DEL={del_idx}"
     )
 
-    # 驗收 5：Error 273 轉成 RemoteDesktopError
+    # 驗收 5：開頭的舊錯誤被 *CLS 清掉、不阻斷；截圖失敗後才查佇列，273 轉 RemoteDesktopError。
     class _Error273Resource(_StubResource):
+        fail = True
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.error = '-113,"Undefined header"'  # 舊錯誤
+
+        def write(self, cmd: str) -> None:
+            super().write(cmd)
+            if cmd == "*CLS":
+                self.error = '+0,"No error"'
+            elif self.fail and (":DISPlay:DATA?" in cmd or ":DISK:GETFILE?" in cmd):
+                self.error = '273,"Remote desktop connection"'
+                self.block = b""  # 沒有資料可讀
+
         def query(self, cmd: str) -> str:
-            self.commands.append(cmd)
             if cmd == ":SYSTem:ERRor?":
-                return "273,\"Remote desktop connection\""
+                self.commands.append(cmd)
+                return self.error
             return super().query(cmd)
 
-    res3 = _Error273Resource()
-    d3 = InfiniiumDriver(res3, "TEST-EXR")
+        def clear(self) -> None:
+            pass
 
-    try:
-        d3.screenshot(ScreenshotOptions())
-        assert False, "應該拋 RemoteDesktopError"
-    except RemoteDesktopError:
-        pass
+    stale = _Error273Resource()
+    stale.fail = False
+    assert InfiniiumDriver(stale, "TEST").screenshot(ScreenshotOptions()) == native_bytes
+    assert stale.commands[0] == "*CLS" and ":SYSTem:ERRor?" not in stale.commands
+
+    for action, failed_cmd in (
+        (lambda d: d.screenshot(ScreenshotOptions()), ":DISPlay:DATA?"),
+        (lambda d: d.capture(["CHAN1"], 3, False), ":DISK:GETFILE?"),
+    ):
+        res3 = _Error273Resource()
+        try:
+            action(InfiniiumDriver(res3, "TEST-EXR"))
+        except RemoteDesktopError:
+            pass
+        else:
+            raise AssertionError("應該拋 RemoteDesktopError")
+        assert res3.commands[0] == "*CLS"
+        failed = next(i for i, c in enumerate(res3.commands) if failed_cmd in c)
+        assert res3.commands.index(":SYSTem:ERRor?", failed) > failed
+
+    # 佇列沒有錯誤、或連佇列都查不到時，照拋原本的讀取錯誤。
+    class _NoBlock(_StubResource):
+        def write(self, cmd: str) -> None:
+            super().write(cmd)
+            self.block = b""
+
+    class _DeadQueue(_NoBlock):
+        def query(self, cmd: str) -> str:
+            if cmd == ":SYSTem:ERRor?":
+                raise RuntimeError("佇列查詢失敗")
+            return super().query(cmd)
+
+    for cls in (_NoBlock, _DeadQueue):
+        try:
+            InfiniiumDriver(cls(), "TEST").screenshot(ScreenshotOptions())
+        except ScopeError as exc:
+            assert ":DISPlay:DATA?" in str(exc)
+        else:
+            raise AssertionError("沒有資料應拋 ScopeError")
+
     # 驗收 6：路徑字串含單個反斜線，未被跳脫。
     assert "\\" in disk_cmds[0], f"路徑字串應含單個反斜線：{disk_cmds[0]}"
 

@@ -172,6 +172,7 @@ class SCPIDriver(ScopeDriver):
 
         # 真機驗證（InfiniiVision）：關閉的通道回 "0"；查到不存在的通道會逾時，所以
         # 探測期間 timeout 縮為 1 秒。Infiniium 未測，LAN 較慢時 1 秒可能偏短。
+        尾段 *CLS 走 _write_nowait：不等 *OPC?，VISA 例外轉成 ScopeError。  # 待真機驗證
         """
         found: list[str] = []
         with self._timeout(1000):  # 探測不存在的通道會等到逾時，縮短
@@ -183,7 +184,7 @@ class SCPIDriver(ScopeDriver):
                 if resp.strip() in ("1", "ON"):
                     found.append(f"CHAN{n}")
         # 真機驗證：探測到不存在的通道會逾時並留下 -113，清掉避免污染之後的 _check_error
-        self.res.write("*CLS")
+        self._write_nowait("*CLS")
         return found
 
 

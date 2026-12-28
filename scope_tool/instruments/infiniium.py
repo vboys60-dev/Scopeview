@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import datetime
 from io import BytesIO
-from typing import ClassVar
+from contextlib import contextmanager
+from typing import ClassVar, Iterator
 
 import h5py
 import numpy as np
@@ -10,6 +11,7 @@ import numpy as np
 from scope_tool.contracts import (
     CaptureResult,
     ScopeError,
+    ScopeTimeoutError,
     ScreenshotOptions,
     Series,
     Waveform,
@@ -29,14 +31,34 @@ class InfiniiumDriver(SCPIDriver):
     # MSO9/DSO9 = 9000A 系列，沿用 EXR 命令（待真機驗證）
     model_prefixes: ClassVar[tuple[str, ...]] = ("EXR", "MXR", "DSOS", "MSOS", "MSO9", "DSO9")
 
+    @contextmanager
+    def _queued_errors(self) -> Iterator[None]:
+        """區塊失敗後才查錯誤佇列：有儀器錯誤就改拋它，否則照拋原例外。
+
+        # 待真機驗證
+        """
+        try:
+            yield
+        except ScopeError as exc:
+            if isinstance(exc, ScopeTimeoutError):
+                self._clear()  # 丟掉逾時查詢的殘留回應，免得被當成錯誤碼
+            try:
+                with self._timeout(5000):
+                    self._check_error()
+            except ScopeError as queued:
+                if queued.__cause__ is None:  # 有 __cause__ 代表連佇列都查不到
+                    raise queued from exc
+            raise
+
     def screenshot(self, opts: ScreenshotOptions) -> bytes:
         """擷取示波器螢幕，直接回傳 PNG/BMP 位元組。
 
         命令：:DISPlay:DATA? <format>,<screen_mode>,<compression>,<inversion>
         逾時：15 秒；已在 MXR254B 驗證。
-        # 待真機驗證：Error 273 的實際觸發條件與訊息
+        先 *CLS 清舊錯誤，讀取失敗後才查錯誤佇列。
+        # 待真機驗證：上述錯誤處理順序、Error 273 的實際觸發條件與訊息
         """
-        self._check_error()
+        self._write_nowait("*CLS")
 
         img_fmt = opts.image_format.value
         area = "SCReen" if opts.area.value == "full" else "GRATicule"
@@ -44,7 +66,7 @@ class InfiniiumDriver(SCPIDriver):
 
         cmd = f":DISPlay:DATA? {img_fmt},{area},ON,{inversion}"
 
-        with self._timeout(15000):
+        with self._queued_errors(), self._timeout(15000):
             data = self._query_binary(cmd, "B")
         return data.astype(np.uint8).tobytes()
 
@@ -67,8 +89,9 @@ class InfiniiumDriver(SCPIDriver):
         一律存檔轉取完整記錄；目前記錄超過 points 上限時拒絕擷取。
         RUN 中先等 10×時基 + 1 秒再 STOP，擷取後維持 STOP（待真機驗證）。
         存檔轉取已在 MXR254B 驗證。
+        開頭 *CLS 清舊錯誤，存檔／取檔失敗後才查錯誤佇列（待真機驗證）。
         """
-        self._check_error()
+        self._write_nowait("*CLS")
 
         with self._timeout(60000):
             self._prepare_capture(retrigger)
@@ -97,12 +120,14 @@ class InfiniiumDriver(SCPIDriver):
         try:
             with self._timeout(60000):
                 cmd_save = f':DISK:SAVE:WAVeform ALL,"{remote_path}",H5INt,ON'
-                self._write(cmd_save)
+                with self._queued_errors():
+                    self._write(cmd_save)
                 # 存檔被拒（例如 MSOS804A 回 -221）時沒有檔案，要在取檔前報出原因
                 self._check_error()
 
                 cmd_get = f':DISK:GETFILE? "{remote_path}"'
-                file_data = self._query_binary(cmd_get, "B")
+                with self._queued_errors():
+                    file_data = self._query_binary(cmd_get, "B")
                 file_bytes = np.asarray(file_data).astype(np.uint8).tobytes()
         finally:
             cmd_del = f':DISK:DELete "{remote_path}"'

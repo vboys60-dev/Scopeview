@@ -71,6 +71,19 @@ def _self_check():
     assert res.timeout == 5000
 
     assert d.channels() == ["CHAN1", "CHAN2"]
+    assert res.commands[-1] == "*CLS"  # 之後不接 *OPC?
+
+    class _ClsFailResource(_StubResource):
+        def write(self, cmd: str) -> None:
+            if cmd == "*CLS":
+                raise pyvisa.errors.VisaIOError(pyvisa.constants.StatusCode.error_timeout)
+            super().write(cmd)
+    try:
+        _StubDriver(_ClsFailResource(), "STUB").channels()
+    except ScopeTimeoutError:
+        pass
+    else:
+        raise AssertionError("*CLS 的 VISA 例外應轉成 ScopeTimeoutError")
 
     arr = d._query_binary(":WAVeform:DATA?", "B")
     assert arr.dtype == np.uint8 and list(arr) == [1, 2, 3]

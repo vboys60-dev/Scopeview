@@ -2,6 +2,7 @@
 from unittest.mock import patch
 
 import numpy as np
+import pyvisa
 from PySide6.QtCore import QBuffer, QIODevice, QSize
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 
@@ -39,6 +40,16 @@ def _self_check():
     assert ":HARDcopy:INKSaver ON" in res.commands
     assert any(":DISPlay:DATA?" in cmd for cmd in res.commands)
     assert res.commands.index(":DISPlay:MESSage:CLEar") < res.commands.index(":DISPlay:DATA? PNG,COLor")
+    # Single 等待觸發：*OPC? 不回應，screenshot 不可呼叫它
+    class _WaitingTrigger(_StubResource):
+        def query(self, cmd: str) -> str:
+            if cmd == "*OPC?":
+                raise pyvisa.errors.VisaIOError(pyvisa.constants.StatusCode.error_timeout)
+            return super().query(cmd)
+    waiting = _WaitingTrigger()
+    for area in CaptureArea:
+        assert InfiniiVisionDriver(waiting, "TEST-3000G").screenshot(ScreenshotOptions(area=area)) == b"PNG"
+    assert "*OPC?" not in waiting.commands
     res.commands.clear()
     with patch("scope_tool.instruments.base.time.sleep") as sleep:
         result = driver.capture(["CHAN1", "CHAN2"], 100, retrigger=False)

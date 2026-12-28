@@ -99,13 +99,14 @@ class InfiniiVisionDriver(SCPIDriver):
         """擷取示波器螢幕。timeout 15 秒。
 
         # :HARDcopy:AREA GRAT 真機不支援，不送；格線區在 driver 內裁切
+        INKSaver／MESSage:CLEar 不等 *OPC?：Single 等待觸發時 *OPC? 不回應。  # 待真機驗證
         """
         with self._timeout(15000):
             # 設定墨粉節省（INKSaver）
             mode = "ON" if opts.inverted else "OFF"
-            self._write(f":HARDcopy:INKSaver {mode}")
+            self._write_nowait(f":HARDcopy:INKSaver {mode}")
             # 4154G 實測：清除上次截圖後約 5 秒的遠端操作完成提示，避免連續截圖拍到提示框。
-            self._write(":DISPlay:MESSage:CLEar")
+            self._write_nowait(":DISPlay:MESSage:CLEar")
             # 真機驗證（DSO-X 3014G）：:HARDcopy:AREA GRAT 回 -221 Settings conflict，
             # 一律回整個螢幕，格線區在這裡裁切。
             # 4154G 實測調色盤參數會保留，每次截圖明確指定彩色，避免沿用灰階。
