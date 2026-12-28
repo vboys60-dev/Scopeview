@@ -168,10 +168,14 @@ def _write_hdf5(filepath: Path, result: CaptureResult) -> None:
             if wf.preamble:
                 ch_group.attrs['NumPoints'] = wf.preamble.points
                 ch_group.attrs['XInc'] = wf.preamble.x_increment
-                ch_group.attrs['XOrg'] = wf.preamble.x_origin
+                ch_group.attrs['XOrg'] = wf.preamble.x_origin - wf.preamble.x_reference * wf.preamble.x_increment
                 ch_group.attrs['YInc'] = wf.preamble.y_increment
                 ch_group.attrs['YOrg'] = wf.preamble.y_origin
                 ch_group.attrs['YReference'] = wf.preamble.y_reference
+            elif len(wf.time) > 1:
+                ch_group.attrs['NumPoints'] = len(wf.time)
+                ch_group.attrs['XInc'] = (wf.time[-1] - wf.time[0]) / (len(wf.time) - 1)
+                ch_group.attrs['XOrg'] = wf.time[0]
 
         # 寫 /ScopeTool 群組
         scopetool_group = f.create_group('ScopeTool')
@@ -243,7 +247,7 @@ if __name__ == "__main__":
         assert np.max(np.abs(read_waveform_file(precision_file)[0].time
                              - precision_waveform.time)) < precision_pre.x_increment / 10
 
-        pre = Preamble.parse("1,2,5,1,1e-9,0,0,0.01,0.125,128")
+        pre = Preamble.parse("1,2,5,1,1e-9,2e-9,3,0.01,0.125,128")
         raw = np.array([0, 1, 128, 32768, 65535], dtype=np.uint16)
         result3.waveforms = [Waveform.from_raw("CHAN1", pre, raw)]
         integer_file = write_waveform(tmpdir, "integer", result3, WaveformFormat.HDF5)
@@ -251,11 +255,18 @@ if __name__ == "__main__":
             stored = f["Waveforms/Channel 1/Channel 1Data"]
             assert stored.dtype == np.uint16 and np.array_equal(stored[:], raw)
         restored = read_waveform_file(integer_file)[0]
+        # 非零 XReference 必須併入時間起點。
+        assert np.allclose(restored.time, result3.waveforms[0].time, rtol=0, atol=1e-20)
         assert np.max(np.abs(restored.voltage - result3.waveforms[0].voltage)) < 1e-12
         result3.waveforms = [Waveform("CHAN1", restored.time, restored.voltage)]
         float_file = write_waveform(tmpdir, "float", result3, WaveformFormat.HDF5)
         with h5py.File(float_file, "r") as f:
             assert f["Waveforms/Channel 1/Channel 1Data"].dtype == np.float64
+            assert f["Waveforms/Channel 1"].attrs["NumPoints"] == len(restored.time)
+        # 無前導參數的 float64 波形仍能讀回時間與電壓。
+        float_restored = read_waveform_file(float_file)[0]
+        assert np.allclose(float_restored.time, restored.time, rtol=0, atol=1e-20)
+        assert np.array_equal(float_restored.voltage, restored.voltage)
 
         # 驗收條件 4: native_file 有值時，寫出來的位元組與傳入的完全相同
         result4 = driver.capture(["CHAN1"], 10, retrigger=False)

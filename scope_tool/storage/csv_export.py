@@ -14,7 +14,7 @@ from scope_tool.storage import writer
 _BLOCK = 1_000_000
 
 
-def _sci_format(values: np.ndarray) -> str:
+def _sci_format(values: np.ndarray, guard: int = 2) -> str:
     """相異值以最小間隔與最大絕對值決定 1–17 位有效數字；常數保留可還原位數。"""
     if not values.size:
         raise ScopeError("沒有取樣點可匯出。")
@@ -24,7 +24,7 @@ def _sci_format(values: np.ndarray) -> str:
     if len(u) >= 2:
         step = np.min(np.diff(u))
         M = np.max(np.abs(u))
-        sig = min(17, max(1, math.ceil(math.log10(M / step)) + 2))
+        sig = min(17, max(1, math.ceil(math.log10(M / step)) + guard))
     else:
         value = float(u[0])
         sig = next(s for s in range(1, 18) if float(f"{value:.{s-1}e}") == value)
@@ -62,7 +62,7 @@ def export_csv(directory: Path, name: str, waveforms: list[Waveform],
             d = np.max(np.abs(w.time[lo:hi:stride][start:start + _BLOCK] - t0[start:start + _BLOCK]))
             if not d <= tol:
                 raise ScopeError(f"通道 {w.channel} 的時間軸與 {waveforms[0].channel} 不一致（最大差 {d:.3g} s，容差 {tol:.3g} s），無法共用時間欄匯出。")
-    formats = [_sci_format(column) for column in selected]
+    formats = [_sci_format(selected[0], guard=5)] + [_sci_format(column) for column in selected[1:]]
     header = ["Time(s)"] + [f"{n}(V)" for n in writer._unique_names([w.channel for w in waveforms], "CH{n}")]
     try:
         def write(tmp: Path) -> None:
@@ -78,6 +78,7 @@ def export_csv(directory: Path, name: str, waveforms: list[Waveform],
 
 
 def _self_check() -> None:
+    from scope_tool.analysis.measure import uniform_dt
     from scope_tool.contracts import Preamble
     from scope_tool.storage.reader import read_waveform_file
 
@@ -94,7 +95,13 @@ def _self_check() -> None:
             assert len(np.unique(wave.voltage)) == 100
         with path.open() as stream:
             assert stream.readline().strip() == "Time(s),CH1(V),CH2(V)"
-            assert stream.readline().strip() == f"{time[0]:.9e},{voltage[0]:.5e},{voltage[0]:.5e}"
+            assert stream.readline().strip() == f"{time[0]:.12e},{voltage[0]:.5e},{voltage[0]:.5e}"
+        # 大偏移搭配非整數取樣間隔，讀回後仍能做 FFT／濾波。
+        for origin, dt in [(-5e-4, 1.23456789e-11), (0.12, 3.14159265e-9)]:
+            axis = origin + np.arange(1000) * dt
+            wave = Waveform("CHAN1", axis, np.zeros_like(axis))
+            back = read_waveform_file(export_csv(directory, "uniform", [wave]))[0]
+            assert np.isclose(uniform_dt(back.time), dt, rtol=1e-6, atol=0)
         cut = read_waveform_file(export_csv(directory, "cut", waves, (time[60], time[20])))[0]
         assert len(cut.time) == 41
         assert cut.time[0] == time[20] and cut.time[-1] == time[60]
