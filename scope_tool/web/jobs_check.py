@@ -55,6 +55,33 @@ def _self_check() -> None:
     for i in range(DEDUPE_SIZE + 5):
         with j.request(f"r{i}", {}):
             j.submit("t", lambda: 1, lock=False)
+    j._ana_exec.submit(lambda: None).result(3)
+    assert len(j._tbl) <= DEDUPE_SIZE
+    # 儀器與分析工作都仍執行中，300 筆新請求不得擠掉原 request_id。
+    gate.clear()
+    entered = threading.Event()
+    def slow() -> bool:
+        entered.set()
+        return gate.wait(10)
+    try:
+        with j.request("running-inst", {}):
+            inst = j.submit("slow", slow, lock=True)
+        assert entered.wait(3)
+        entered.clear()
+        with j.request("running-ana", {}):
+            ana = j.submit("slow", slow, lock=False)
+        assert entered.wait(3)
+        for i in range(300):
+            with j.request(f"new{i}", {}):
+                j.submit("t", lambda: 1, lock=False)
+        for rid, original, lock in (("running-inst", inst, True), ("running-ana", ana, False)):
+            with j.request(rid, {}):
+                assert j.submit("slow", lambda: 0, lock=lock) == original
+        assert len(j._tbl) > DEDUPE_SIZE
+    finally:
+        gate.set()
+    j._inst_exec.submit(lambda: None).result(3)
+    j._ana_exec.submit(lambda: None).result(3)
     assert len(j._tbl) <= DEDUPE_SIZE
     # 同 id 不同方法 → BAD_REQUEST；job 內 BAD_REQUEST 不留在去重表
     with j.request("m", {}):

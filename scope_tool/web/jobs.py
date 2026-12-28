@@ -168,6 +168,14 @@ class Jobs:
     def busy(self) -> bool:
         return self._inst_lock.locked()
 
+    def _trim_done(self) -> None:
+        """持有表鎖時，只淘汰最舊的已完成項目；執行中工作必須保留。"""
+        for rid, ent in list(self._tbl.items()):
+            if len(self._tbl) <= DEDUPE_SIZE:
+                break
+            if ent["done"] is not None:
+                del self._tbl[rid]
+
     def submit(self, kind: str, fn: Callable[[], Any], *, lock: bool) -> dict[str, Any]:
         """登記並執行一個工作，回 {job} 或（已完成的重送）{job, done}。"""
         rid = getattr(self._ctx, "rid", None)
@@ -189,8 +197,7 @@ class Jobs:
             ent = {"sig": sig, "job": jid, "done": None}
             if rid:
                 self._tbl[rid] = ent
-                while len(self._tbl) > DEDUPE_SIZE:
-                    self._tbl.popitem(last=False)
+                self._trim_done()
         (self._inst_exec if lock else self._ana_exec).submit(self._run, rid, jid, kind, fn, lock, ent)
         return {"job": jid}
 
@@ -206,6 +213,7 @@ class Jobs:
             # 可重試的失敗（含 BAD_REQUEST）不保留，讓使用者沿用同 id 重送時真的重做
             if rid and not done["ok"] and (done["error"]["retryable"] or done["error"]["code"] == "BAD_REQUEST"):
                 self._tbl.pop(rid, None)
+            self._trim_done()
         if lock:
             self._inst_lock.release()  # 先放鎖再發事件，前端收到事件即可接著下一個工作
         self._wk.hooks = None

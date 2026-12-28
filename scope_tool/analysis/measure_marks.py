@@ -4,20 +4,10 @@ from scope_tool.analysis import edge
 from scope_tool.analysis.measure import levels, _sample_index
 
 
-def _edges(t, v, pct, center=None, width=None, needed=1):
+def _edges(t, v, pct):
     _, _, top, base = levels(v)
     lv = tuple(base + (top-base)*p/100 for p in pct)
-    if center is None:
-        return edge.edges(t, v, *lv), lv
-    width = max(width or 0, (t[-1]-t[0])/1000, np.finfo(float).eps)
-    while True:
-        a = max(0, int(np.searchsorted(t, center-width))-1)
-        b = min(len(t), int(np.searchsorted(t, center+width, side='right'))+1)
-        es = edge.edges(t[a:b], v[a:b], *lv)
-        es = [e._replace(a=e.a+a, b=e.b+a) for e in es]
-        if len(es) >= needed and es[0].t_mid < center and es[-1].t_mid > center or (a == 0 and b == len(t)):
-            return es, lv
-        width *= 2
+    return edge.edges(t, v, *lv), lv
 
 
 def marks(name, t, v, pct, values, i, rising=True, mode='full', ref=0, t2=None, v2=None, rising2=True, n1=1, n2=1, level1='middle', level2='middle'):
@@ -53,19 +43,14 @@ def marks(name, t, v, pct, values, i, rising=True, mode='full', ref=0, t2=None, 
             out.append(((e.t_lo,e.t_mid,e.t_hi)[k], lv[k]))
         return [[out[0]], [out[1]]]
     if name in ('延遲', '相位'):
-        es, lv = _edges(t, v, pct, center, None, 1)
+        es, lv = _edges(t, v, pct)
         e = min(es, key=lambda q: abs(q.t_mid-center))
         # 已知第一來源事件，第二來源取與其最近的指定方向邊緣。
-        es2, lv2 = _edges(t2, v2, pct, center, abs(float(values[i])) if name == '延遲' else None, 3)
+        es2, lv2 = _edges(t2, v2, pct)
         candidates = [q for q in es2 if q.rising == rising2]
-        while not candidates:
-            es2, lv2 = _edges(t2, v2, pct)
-            candidates = [q for q in es2 if q.rising == rising2]
         q = min(candidates, key=lambda q: (abs(q.t_mid-center), q.t_mid))
         return [[(e.t_mid,lv[1])], [(q.t_mid,lv2[1])]]
-    value = abs(float(values[i]))
-    width = 1/value if name == '頻率' and value else value if name in ('週期','+寬度','-寬度','上升時間','下降時間') else None
-    es, lv = _edges(t, v, pct, center, 3*width if width else None, 5)
+    es, lv = _edges(t, v, pct)
     k = min(range(len(es)), key=lambda j: abs(es[j].t_mid-center))
     e = es[k]
     if name in ('上升時間','下降時間','上升斜率','下降斜率'):
@@ -104,6 +89,17 @@ def _self_check():
         out = marks(name,t,v,(10,50,90),measure(name,t,v),0)
         assert out == [(t[0],v[0]),(t[-1],v[-1])]
     assert marks('電壓比',t,v,(10,50,90),np.array([0]),0) is None
+    # 叢發間有長空白時，工作週期仍須標出完整三個邊緣。
+    t = np.arange(10001, dtype=float); v = np.zeros(len(t))
+    for start in (100, 110, 120, 5000, 5010, 5020):
+        v[start:start+5] = 1
+    es, _ = _edges(t, v, (10,50,90))
+    for name in ('工作週期', '-工作週期'):
+        values = measure(name,t,v)
+        i = current_index(values,122)
+        out = marks(name,t,v,(10,50,90),values,i,ref=122)
+        k = min(range(len(es)), key=lambda j: abs(es[j].t_mid-values.at[i]))
+        assert len(out) == 3 and [p[0] for p in out] == [e.t_mid for e in es[k:k+3]], (name,out)
     print('measure_marks self-check OK')
 
 
