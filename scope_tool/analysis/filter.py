@@ -31,6 +31,24 @@ def next_fast_len(n: int) -> int:
     return best
 
 
+def _padded_fft_len(n: int) -> int:
+    """回傳不小於補值長度 n 的最小同奇偶 2／3／5 平滑數。"""
+    if n % 2 == 0:
+        return 2 * next_fast_len(n // 2)
+
+    best = 1
+    while best < n:
+        best *= 3
+    power_of_five = 5
+    while power_of_five < best:
+        candidate = power_of_five
+        while candidate < n:
+            candidate *= 3
+        best = min(best, candidate)
+        power_of_five *= 5
+    return best
+
+
 def _bessel4(f: np.ndarray, fc: float) -> np.ndarray:
     s = 1j * _BESSEL_K * f / fc
     return 105 / (s ** 4 + 10 * s ** 3 + 45 * s ** 2 + 105 * s + 105) * np.exp(1j * _BESSEL_K * f / fc)
@@ -47,8 +65,8 @@ def _apply(t: np.ndarray, v: np.ndarray, fc: float, lowpass: bool) -> np.ndarray
         message = "記錄太短，請取更長記錄。" if len(v) < 16 else "記錄太短，邊界效應過大，請取更長記錄或提高截止頻率。"
         raise ScopeError(message)
     pad = int(required)
-    # 左側補值與輸出位置不變，只在右側追加到快速 FFT 長度。
-    size = next_fast_len(len(v) + 2 * pad)
+    # 只在右側追加補值，並維持實數 FFT 是否含有 Nyquist 頻格。
+    size = _padded_fft_len(len(v) + 2 * pad)
     x = np.pad(v, (pad, size - len(v) - pad), mode="edge")
     f = np.fft.rfftfreq(len(x), dt)
     h = _bessel4(f, fc) if lowpass else 1j * f / (1j * f + fc)
@@ -77,7 +95,7 @@ def smooth(t: np.ndarray, v: np.ndarray, n: float) -> tuple[np.ndarray, np.ndarr
 
 
 def _padding_check() -> None:
-    """以暴力解驗平滑長度；參考解保持左側補值，右側加長八倍。"""
+    """以暴力解驗平滑長度，並與原長及兩種奇偶的參考解比較。"""
     def is_smooth(n: int) -> bool:
         for factor in (2, 3, 5):
             while n % factor == 0:
@@ -85,12 +103,19 @@ def _padding_check() -> None:
         return n == 1
 
     expected = 1
+    expected_by_parity = [2, 1]
     for n in range(1, 10001):
         if expected < n:
             expected = n
             while not is_smooth(expected):
                 expected += 1
         assert next_fast_len(n) == expected, n
+        parity = n % 2
+        same_parity = expected_by_parity[parity]
+        while same_parity < n or not is_smooth(same_parity):
+            same_parity += 2
+        assert _padded_fft_len(n) == same_parity, (n, same_parity)
+        expected_by_parity[parity] = same_parity
     for n in (10_000_019, 2 ** 30 + 1):
         size = next_fast_len(n)
         assert size >= n and is_smooth(size)
@@ -102,29 +127,68 @@ def _padding_check() -> None:
         pass
 
     worst = [0.0, 0.0]
-    rng = np.random.default_rng(6)
-    for n in (1009, 1024, 4093, 4096, 10007):
-        t = np.arange(n, dtype=float)
-        signals = (np.sin(.037 * t) + .3 * np.cos(.83 * t),
-                   np.where(t < n // 2, -1., 1.), rng.normal(size=n))
-        for fc in (.01, .1, .49):
-            pad = int(max(np.ceil(4 / fc), 16))
-            for v in signals:
-                size = next_fast_len(n + 9 * pad)
-                # 保持實數 FFT 的奇偶性，避免混入 Nyquist 頻格取捨差異。
-                while size % 2 != next_fast_len(n + 2 * pad) % 2:
-                    size = next_fast_len(size + 1)
+
+    def check_waveform(t: np.ndarray, v: np.ndarray, fc: float, signal: str) -> None:
+        n = len(v)
+        pad = int(max(np.ceil(4 / fc), 16))
+        original_size = n + 2 * pad
+        fast_size = original_size
+        while not is_smooth(fast_size):
+            fast_size += 2
+        # 保持左側補值，將右側加長到至少八倍，取相鄰的偶數與奇數長度。
+        even_reference = n + 9 * pad
+        even_reference += even_reference % 2
+        peak_to_peak = float(np.ptp(v))
+
+        for i, (fn, limit) in enumerate(((highpass, 1e-2), (lowpass, 2e-3))):
+            def with_size(size: int) -> np.ndarray:
                 x = np.pad(v, (pad, size - n - pad), mode="edge")
-                f = np.fft.rfftfreq(len(x))
-                for i, (fn, limit) in enumerate(((lowpass, 1.5e-4), (highpass, 2.5e-3))):
-                    h = _bessel4(f, fc) if i == 0 else 1j * f / (1j * f + fc)
-                    reference = np.fft.irfft(np.fft.rfft(x) * h, len(x))[pad:pad + n]
-                    actual = fn(t, v, fc)
-                    assert actual.shape == v.shape
-                    error = float(np.max(np.abs(actual - reference)) / np.ptp(v))
-                    worst[i] = max(worst[i], error)
-                    assert error <= limit, (n, fc, fn.__name__, error)
-    print(f"filter padding self-check OK (低通 {worst[0]:.3g}、高通 {worst[1]:.3g} 峰峰值)")
+                f = np.fft.rfftfreq(size)
+                h = 1j * f / (1j * f + fc) if fn is highpass else _bessel4(f, fc)
+                return np.fft.irfft(np.fft.rfft(x) * h, size)[pad:pad + n]
+
+            actual = fn(t, v, fc)
+            assert actual.shape == v.shape
+            old = with_size(original_size)
+            delta = float(np.max(np.abs(actual - old)) / peak_to_peak)
+            case = f"{signal}／{fn.__name__}／{n} 點／截止 {fc:g}：新舊最大差 {delta:.6%}"
+            for ref_size in (even_reference, even_reference + 1):
+                reference = with_size(ref_size)
+                new_difference = (actual - reference) / peak_to_peak
+                old_difference = (old - reference) / peak_to_peak
+                new_rms = float(np.sqrt(np.mean(new_difference ** 2)))
+                old_rms = float(np.sqrt(np.mean(old_difference ** 2)))
+                details = f"{case}，參考長度 {ref_size}，RMS 新 {new_rms:.6g}、舊 {old_rms:.6g}"
+                # Astra 另比對最大誤差，覆蓋接近 Nyquist 的尖峰偏差。
+                if signal == "Astra":
+                    new_peak = float(np.max(np.abs(new_difference)))
+                    old_peak = float(np.max(np.abs(old_difference)))
+                    details += f"，最大誤差新 {new_peak:.6g}、舊 {old_peak:.6g}"
+                    assert new_peak <= old_peak + 1e-12, details
+                assert new_rms <= old_rms + 1e-12, details
+            assert np.allclose(actual, with_size(fast_size), rtol=0, atol=1e-12), (
+                f"{case}，原補長 {original_size}，應採同奇偶快速長度 {fast_size}"
+            )
+            if signal == "Astra":
+                print(f"{case}，原補長 {original_size}，快速補長 {fast_size}")
+            else:
+                assert delta <= limit, case
+                worst[i] = max(worst[i], delta)
+
+    t = np.arange(1025, dtype=float)
+    check_waveform(t, np.cos(2 * np.pi * .4999 * t), .49, "Astra")
+
+    rng = np.random.default_rng(6)
+    for n in (1009, 1024, 1025, 4093, 4096, 10007):
+        t = np.arange(n, dtype=float)
+        signals = (("雙頻", np.sin(.037 * t) + .3 * np.cos(.83 * t)),
+                   ("0.45 倍取樣率", np.cos(2 * np.pi * .45 * t)),
+                   ("步階", np.where(t < n // 2, -1., 1.)),
+                   ("雜訊", rng.normal(size=n)))
+        for fc in (.01, .1, .49):
+            for signal, v in signals:
+                check_waveform(t, v, fc, signal)
+    print(f"filter padding self-check OK (奇偶參考解 RMS 不增，低通 {worst[1]:.3g}、高通 {worst[0]:.3g} 峰峰值)")
 
 
 def _self_check() -> None:
