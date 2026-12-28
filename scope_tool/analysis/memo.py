@@ -33,8 +33,12 @@ def shared() -> Iterator[Callable[..., None]]:
         _state.reset(token)
 
 
-def once(fn: Callable) -> Callable:
-    """以函式、陣列身分與完整參數為鍵；例外與未登記陣列均不快取。"""
+def once(fn: Callable | None = None, *, limit: int | None = None) -> Callable:
+    """以函式、陣列身分與完整參數為鍵；可限制該函式保留的最近鍵數。"""
+    if fn is None:
+        return lambda wrapped: once(wrapped, limit=limit)
+    if limit is not None and limit < 1:
+        raise ValueError("快取份數須為正整數")
     sig = signature(fn)
 
     @wraps(fn)
@@ -54,11 +58,33 @@ def once(fn: Callable) -> Callable:
             hash(key)
         except TypeError:
             return fn(*args, **kwargs)
-        if key not in cache:
+        if key in cache:
+            # dict 的插入順序即使用順序；命中時移至末尾。
+            cache[key] = cache.pop(key)
+        else:
+            if limit is not None:
+                old = [k for k in cache if k[0] is fn]
+                # 計算新結果前釋放舊結果，避免峰值同時包含三組邊緣。
+                for k in old[:max(0, len(old) - limit + 1)]:
+                    del cache[k]
             cache[key] = fn(*args, **kwargs)
         return cache[key]
 
     return call
+
+
+def retain(fn: Callable, *items: np.ndarray) -> None:
+    """釋放該函式中不屬於目前來源的結果；其他前處理快取維持不變。"""
+    state = _state.get()
+    if state is None:
+        return
+    cache = state[1]
+    allowed = {id(a) for a in items}
+    original = fn.__wrapped__
+    for key in list(cache):
+        if key[0] is original and any(value[0] is np.ndarray and value[1] not in allowed
+                                     for _, value in key[1]):
+            del cache[key]
 
 
 def _self_check() -> None:
@@ -138,6 +164,28 @@ def _self_check() -> None:
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: threaded(), range(2)))
     assert results[0] is not results[1] and _state.get() is None
+    # 淘汰必須發生在下一組計算前；命中更新順序，不影響其他函式的結果。
+    refs, active = [], []
+
+    @once(limit=2)
+    def bounded(a: np.ndarray, key: int = 0) -> np.ndarray:
+        active.append(sum(ref() is not None for ref in refs))
+        out = a.copy()
+        refs.append(weakref.ref(out))
+        return out
+
+    with shared() as register:
+        register(a, b)
+        bounded(a)
+        bounded(b)
+        bounded(a)
+        bounded(a, 1)
+        assert refs[0]() is not None and refs[1]() is None and active == [0, 1, 1]
+        retained = other(a)
+        retain(bounded, b)
+        assert all(ref() is None for ref in refs) and other(a) is retained
+        bounded(b)
+        assert active[-1] == 0
     print("memo self-check OK")
 
 
