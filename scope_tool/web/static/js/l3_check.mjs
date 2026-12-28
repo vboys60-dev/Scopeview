@@ -21,6 +21,12 @@ assert.match(validate({ ...ok, dir: "" }), /資料夾/);
 assert.match(doneText({ path: "/a.h5", got_points: 5, requested: 10 }), /只有 5 點/);
 assert.equal(doneText({ path: "/a.h5", got_points: 10, requested: 10 }), "已存檔：/a.h5");
 
+// 後端改存到暫存目錄（檔名前綴 scope_tool_recovered）要明說
+for (const path of ["/tmp/scope_tool/scope_tool_recovered_1.h5", "C:\\Temp\\scope_tool\\scope_tool_recovered_1.h5"])
+  assert.equal(doneText({ path, got_points: 10, requested: 10 }), `原資料夾寫入失敗，已改存到：${path}`);
+assert.equal(doneText({ path: "/scope_tool_recovered/a.h5", got_points: 10, requested: 10 }), "已存檔：/scope_tool_recovered/a.h5"); // 只看檔名
+assert.match(doneText({ path: "/t/scope_tool_recovered.h5", got_points: 5, requested: 10 }), /^原資料夾寫入失敗.*只有 5 點/);
+
 // mock 後端：info → capture；BUSY
 const mock = createMock({ delay: 5 }), b = makeBridge(mock, true);
 await b.call("connect_fake", {});

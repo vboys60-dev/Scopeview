@@ -83,10 +83,10 @@ const failEv = (ev) => new BridgeError(ev.error?.code ?? "UNEXPECTED", ev.error?
 export function makeBridge(transport, isMock = false, { gapMs = 2000, earlyMax = 1000, dedupeMax = 256 } = {}) {
   const tp = Promise.resolve(transport);
   const listeners = new Map(); // type → Set<fn>
-  const waiters = new Map(); // job id → {resolve, reject}
+  const waiters = new Map(); // job id → {resolve, reject}（同一代號的多個等待者串接在一起）
   const early = new Map(); // 比 RPC 回應先到的 job 事件
   const lost = new Set(); // 早到暫存超限而被擠出的工作代號：job() 遇到就失敗，不得永遠等待
-  const done = new Map(); // requestId → Promise（進行中與已完成皆保留，最近 dedupeMax 筆）
+  const running = new Map(), done = new Map(); // requestId → Promise：進行中者永不淘汰；已完成者只留最近 dedupeMax 筆
   const held = new Map(); // seq → 尚未輪到的事件（亂序緩衝）
   let next = 1, gapTimer = null, ready = null, epoch = 0, dead = null, downMsg = SEQ_MSG; // epoch：每次 desync 加 1，RPC 發出後遇到 desync 的工作不可再等
 
@@ -157,7 +157,10 @@ export function makeBridge(transport, isMock = false, { gapMs = 2000, earlyMax =
     if (ep !== epoch) throw new BridgeError("NETWORK", downMsg, true); // RPC 期間發生 desync：事件可能已被清掉，不可永遠等待
     if (lost.delete(id)) throw new BridgeError("NETWORK", "工作結果事件遺失，請重新整理頁面確認", true);
     if (early.has(id)) { const ev = early.get(id); early.delete(id); return new Promise((resolve, reject) => settle(ev, { resolve, reject })); }
-    return new Promise((resolve, reject) => waiters.set(id, { resolve, reject }));
+    return new Promise((resolve, reject) => {
+      const prev = waiters.get(id); // 不得覆寫先到的等待者，否則它永遠 pending
+      waiters.set(id, prev ? { resolve: (v) => { prev.resolve(v); resolve(v); }, reject: (e) => { prev.reject(e); reject(e); } } : { resolve, reject });
+    });
   }
   async function bin(path, query, signal) {
     const t = await ensure();
@@ -173,10 +176,13 @@ export function makeBridge(transport, isMock = false, { gapMs = 2000, earlyMax =
     call: (method, params) => rpc(method, params),
     /** 工作型方法：回傳 Promise，於 job 事件到達時完成。同一 requestId 並行或事後重送都共用同一個 Promise（可重試的失敗除外）。 */
     job(method, params, { requestId = newId() } = {}) {
-      if (done.has(requestId)) return done.get(requestId);
-      const p = run(method, params, requestId).catch((e) => { if (e.retryable) done.delete(requestId); throw e; });
-      done.set(requestId, p);
-      if (done.size > dedupeMax) done.delete(done.keys().next().value);
+      const hit = running.get(requestId) ?? done.get(requestId);
+      if (hit) return hit;
+      const keep = () => { done.set(requestId, p); if (done.size > dedupeMax) done.delete(done.keys().next().value); };
+      const p = run(method, params, requestId).then(
+        (v) => { running.delete(requestId); keep(); return v; },
+        (e) => { running.delete(requestId); if (!e.retryable) keep(); throw e; });
+      running.set(requestId, p);
       return p;
     },
     /** 訂閱非工作事件："driver"（儀器連線狀態）、"desync"（事件序號中斷，應提示重新整理）。回傳取消函式。 */

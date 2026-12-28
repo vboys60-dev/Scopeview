@@ -84,4 +84,12 @@ assert.equal(elapsedText(0), "擷取中… 已 0 秒"); assert.equal(elapsedText
   assert.deepEqual(u.errors.at(-1), ["儀器忙碌中，請等目前操作完成", "存圖失敗"]); assert.equal(s.state.text, "存圖失敗"); assert.ok(!s.state.running);
   s.set({ dir: "  " }); await s.start(); assert.equal(u.alerts.at(-1), "請先選擇存檔目錄。");
 }
+// 截圖改存到暫存目錄：狀態文字要明說
+{
+  const path = "/tmp/scope_tool/scope_tool_recovered_20260101.png";
+  const bridge = { call: async () => {}, job: async () => ({ path, preview: 1 }), screenshotUrl: () => "" };
+  const s = createShot({ bridge, ui: {}, view: { render() {}, setPreview() {} }, config: { screenshot_dir: "/x" } });
+  s.setConnected(true); await s.start();
+  assert.equal(s.state.text, `原資料夾寫入失敗，已改存到：${path}`);
+}
 console.log("l2 self-check OK");

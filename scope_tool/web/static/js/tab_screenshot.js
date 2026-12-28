@@ -2,6 +2,8 @@
 // 截圖為單一同步 SCPI 傳輸，無進度可報：只顯示前端自計的已耗時秒數，不顯示百分比，也不提供取消。
 const BUSY_MSG = "儀器忙碌中，請等目前操作完成";
 export const elapsedText = (sec) => `擷取中… 已 ${sec} 秒`;
+/** 後端寫不進原資料夾時會改存暫存目錄，檔名前綴 scope_tool_recovered（web/api.py），要明說。 */
+export const savedText = (path) => (path.split(/[\\/]/).pop().startsWith("scope_tool_recovered") ? `原資料夾寫入失敗，已改存到：${path}` : `已存檔：${path}`);
 
 /** 截圖邏輯。view＝{ render(s), setPreview(url) }；timer 可注入（測試用）。 */
 export function createShot({ bridge, ui, view, config = {}, timer = { set: (f, ms) => setInterval(f, ms), clear: (t) => clearInterval(t) } }) {
@@ -29,7 +31,7 @@ export function createShot({ bridge, ui, view, config = {}, timer = { set: (f, m
         // 設定存回 config（後端 Config 鍵）；之後截圖用同一組值
         await bridge.call("save_config", { patch: { screenshot_dir: s.dir, screenshot_name: s.name, image_format: s.fmt, inverted: s.inverted, area: s.area } });
         const r = await bridge.job("screenshot", { directory: s.dir, name: s.name || "scope", image_format: s.fmt, inverted: s.inverted, area: s.area });
-        s.path = r.path; s.n = r.preview; s.count++; s.text = `已存檔：${r.path}`;
+        s.path = r.path; s.n = r.preview; s.count++; s.text = savedText(r.path);
         view.setPreview(await bridge.screenshotUrl(r.preview));
       } catch (e) {
         s.text = "存圖失敗";
