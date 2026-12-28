@@ -24,7 +24,7 @@ class Edge(NamedTuple):
     b: int        # 邊緣結束後第一個在新狀態的取樣點
 
 
-@once
+@once(limit=2)
 def edges(t: np.ndarray, v: np.ndarray, lo: float, mid: float, hi: float) -> list[Edge]:
     state = np.where(v < lo, 0, np.where(v > hi, 2, 1)).astype(np.int8)
     idx = np.flatnonzero(state != 1)
@@ -140,6 +140,27 @@ def shoot(t: np.ndarray, v: np.ndarray, es: list[Edge], rising: bool,
 
 
 def _self_check() -> None:
+    from scope_tool.analysis.memo import shared, _state
+
+    # 四通道與同通道多鍵皆須淘汰最久未用者；快取命中要更新使用順序。
+    ct = np.arange(400., dtype=float)
+    signals = [np.sin(ct * np.pi / 20 + shift) for shift in (0, .1, .2, .3)]
+    with shared() as register:
+        register(ct, *signals)
+        first = edges(ct, signals[0], -.8, 0, .8)
+        second = edges(ct, signals[1], -.8, 0, .8)
+        assert edges(ct, signals[0], -.8, 0, .8) is first
+        for signal in signals[2:]:
+            found = edges(ct, signal, -.8, 0, .8)
+            assert found == edges.__wrapped__(ct, signal, -.8, 0, .8)
+            assert len(_state.get()[1]) <= 2, "邊緣快取不得保留超過兩組"
+            if signal is signals[2]:
+                assert any(value is first for value in _state.get()[1].values())
+                assert not any(value is second for value in _state.get()[1].values())
+        assert edges(ct, signals[1], -.8, 0, .8) is not second
+        for low in (-.7, -.6, -.5):
+            assert edges(ct, signals[0], low, 0, .8) == edges.__wrapped__(ct, signals[0], low, 0, .8)
+            assert len(_state.get()[1]) <= 2
     dt = 1e-6
     t = np.arange(5000) * dt
     v = np.interp(t % 1e-3, [0, 10e-6, 500e-6, 510e-6, 1e-3], [0, 2, 2, 0, 0])

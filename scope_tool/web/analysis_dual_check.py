@@ -96,6 +96,12 @@ def _memo_check() -> None:
         assert counts == {"validate": 2, "levels": 2, "edges": 2}, counts
     finally:
         sys.setprofile(previous)
+    # 四通道輪流與交錯量測，逐列統計與追蹤點皆須與關閉快取完全相同。
+    a._waves += [Waveform("CH3", t, 3*v+2), Waveform("CH4", t, 4*v-1)]
+    a._units.update(CH3="V", CH4="V")
+    multi = [dict(channel=ch, name=name, track=True) for ch in
+             ("CH1", "CH2", "CH3", "CH4", "CH1", "CH3") for name in ("頻率", "週期")]
+    assert run(True, multi, None, {}, "10/50/90 %") == run(False, multi, None, {}, "10/50/90 %")
     print("analysis memo regression self-check OK")
 
 
@@ -159,5 +165,67 @@ def _self_check() -> None:
     print("analysis_dual self-check OK")
 
 
+def _benchmark() -> None:
+    """可選大資料驗收；每種模式使用全新子程序，避免峰值 RSS 與配置器互相污染。"""
+    import json
+    import os
+    import resource
+    import subprocess
+    import sys
+    import time
+    from contextlib import nullcontext
+    from scope_tool.web import analysis_measure as service
+
+    case = os.environ.get("SCOPE_MEMO_BENCH_CASE")
+    if case:
+        channels, enabled = case.split(":")
+        n = int(channels)
+        t = np.arange(10_000_000, dtype=float) * 1e-9
+        a = Analysis()
+        a._gen = 1
+        # 每週期 40 點；四通道共用擷取時間軸，各自擁有電壓陣列。
+        a._waves = [Waveform(f"CH{i+1}", t, np.sin(np.arange(t.size, dtype=float) * (2*np.pi/40) + i*.1))
+                    for i in range(n)]
+        a._units = {w.channel: "V" for w in a._waves}
+        names = ("週期", "頻率", "+寬度", "-寬度", "工作週期", "上升時間", "下降時間", "Vtop")
+        track = n == 1 or os.environ.get("SCOPE_MEMO_BENCH_TRACK", "1") == "1"
+        rows = [dict(channel=w.channel, name=name, track=track) for w in a._waves
+                for name in (names if n == 1 else ("頻率",))]
+        if enabled == "0":
+            service.shared = lambda: nullcontext(lambda *arrays: None)
+        start = time.perf_counter()
+        result = a.measure(rows, None, {}, "10/50/90 %")["results"]
+        elapsed = time.perf_counter() - start
+        assert all(r["ok"] for r in result), result
+        # macOS 的 ru_maxrss 為位元組；其他 Unix 為 KiB。
+        mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1e6 if sys.platform == "darwin" else 1e3)
+        print(json.dumps(dict(case=case, seconds=elapsed, peak_mb=mb,
+                              stats=[r["stats"] for r in result]), ensure_ascii=False))
+        return
+    results = {}
+    for n in (4, 1):
+        for enabled in (0, 1):
+            key = f"{n}:{enabled}"
+            env = dict(os.environ, SCOPE_MEMO_BENCH_CASE=key)
+            child = subprocess.run([sys.executable, "-B", "-m", "scope_tool.web.analysis_dual_check"],
+                                   env=env, capture_output=True, text=True, check=True, timeout=240)
+            results[key] = json.loads(child.stdout)
+    ratio = results["4:1"]["peak_mb"] / results["4:0"]["peak_mb"]
+    speed = results["1:0"]["seconds"] / results["1:1"]["seconds"]
+    report = dict(results=results, memory_ratio=ratio, speedup=speed,
+                  four_channel_track=os.environ.get("SCOPE_MEMO_BENCH_TRACK", "1") == "1")
+    if os.environ.get("SCOPE_MEMO_BENCH_REPORT"):
+        Path(os.environ["SCOPE_MEMO_BENCH_REPORT"]).write_text(json.dumps(report, ensure_ascii=False, indent=2))
+    print(f"四通道峰值比={ratio:.3f}；單通道八項加速={speed:.2f} 倍", flush=True)
+    assert all(results[f"{n}:0"]["stats"] == results[f"{n}:1"]["stats"] for n in (1, 4))
+    assert ratio <= 1.10, f"四通道峰值比 {ratio:.3f} 超過 110%"
+    assert speed >= 5, f"單通道八項加速 {speed:.2f} 倍不足 5 倍"
+    print("analysis memo performance self-check OK")
+
+
 if __name__ == "__main__":
-    _self_check()
+    import os
+    if os.environ.get("SCOPE_MEMO_BENCH"):
+        _benchmark()
+    else:
+        _self_check()

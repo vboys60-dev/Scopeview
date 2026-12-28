@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from scope_tool.analysis.memo import shared
+from scope_tool.analysis.edge import edges
+from scope_tool.analysis.memo import retain, shared
 from scope_tool.analysis.measure import DUAL, INTERVAL, MEASUREMENTS, SLOPED, THRESHOLDS, measure_event, measure2, stats as _stats, unit_of, current_index
 from scope_tool.analysis.measure_marks import marks
 from scope_tool.analysis.measure_extra import EXTRA, measure_extra, delta_time
@@ -97,14 +98,18 @@ class MeasureMixin:
                                 if not valid2:
                                     raise ScopeError("來源 2：所選範圍內沒有資料")
                                 td, _, _ = cut(ch, True)
+                                retain(edges, td, v, t2, v2)
                                 if name == "Delta Time":
                                     values = delta_time(td, v, t2, v2, pct, rising, e.get("rising2", rising), e.get("edge_num", 1), e.get("edge_num2", 1), e.get("edge_level", "middle"), e.get("edge_level2", "middle"))
                                 else:
                                     values = measure2(name, td, v, t2, v2,
                                                   pct, rising, e.get("rising2", rising))
                             elif name in EXTRA:
+                                retain(edges, t, v)
                                 values = measure_extra(name, t, v, pct)
                             else:
+                                # 切換來源時先釋放舊邊緣；雙來源最多保留兩組，單來源重複量測仍命中。
+                                retain(edges, t, v)
                                 values = measure_event(name, t, v, pct, rising, e.get("mode", "full"),
                                                        ref_time=ref, dx=d, meas_all_edges=e.get("all_edges", True))
                             # 參考與事件皆以顯示時間比較，避免反向平移的浮點誤差破壞同距規則。

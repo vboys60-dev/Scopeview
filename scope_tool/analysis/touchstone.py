@@ -32,7 +32,7 @@ def read_s2p(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
     """回傳 Hz 頻率與複數 S21；選項列必須先於資料且只出現一次。"""
     try:
         option, tokens = None, []
-        for line in Path(path).read_text(encoding="utf-8-sig").splitlines():
+        for line in Path(path).read_text(encoding="utf-8-sig", errors="replace").splitlines():
             line = line.split("!", 1)[0].strip()
             if not line:
                 continue
@@ -90,6 +90,19 @@ def _self_check() -> None:
                 error = max(error, float(np.max(abs(actual_s - s))))
         assert error <= 1e-9, error
         good = "1 0 0 1 0 0 0 0 0\n"
+        # 儀器註解可能採 Latin-1；整列、選項列尾與資料列尾均須容錯。
+        path.write_bytes(b"! 25\xb0C\n# Hz S RI R 50 ! 90\xb0\n" +
+                         good.rstrip().encode() + b" ! 180\xb0\n")
+        actual_f, actual_s = read_s2p(path)
+        assert actual_f.tolist() == [1.] and actual_s.tolist() == [1 + 0j]
+        for bad in (b"# Hz S RI R 50\n1 0 0 \xb0 0 0 0 0 0\n",
+                    b"# Hz S RI R \xb0\n" + good.encode()):
+            path.write_bytes(bad)
+            try:
+                read_s2p(path)
+                raise AssertionError("資料與選項列的無效字元仍須拒絕")
+            except ScopeError:
+                pass
         for head in ("#", "# GHz S MA", "# R 75 MA S GHz"):
             path.write_text(head + "\n" + good)
             f1, s1 = read_s2p(path)
