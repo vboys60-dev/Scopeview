@@ -388,8 +388,24 @@
 1. **H5 直讀＋共用唯讀時間軸**（`storage/reader.py`）：改用 `path.open("rb")` 交給 `h5py.File`（避開 Windows 中文路徑與檔案鎖），同 `(點數, XInc, XOrg)` 通道共用唯讀時間軸；4×10M 點峰值 RSS `852→452 MB`（換算 100M 點省 ~2.4 GB）、耗時 `0.071→0.039s`，數值逐位元相同。
 2. **SPI／eSPI `np.searchsorted` 切交易**（`web/spi_decode.py`、`espi_decode.py`，含 `spi_decode`「CS 外時脈」）：32k 筆 SPI `11.43→0.65s`、eSPI `5.24→0.39s`（10,000 組隨機差分全同）。
 3. **前端單一在途工作合併**（`measure.js`、`fft_runner.js`；**不動 `jobs.py` 與契約**，避免誤殺「對齊主檔」）：限制各自最多 1 件在途、失敗必放行、保留 FFT 手動旗標，連改 15 次延遲 `1,075→179 ms`。
-4. **量測前處理共用快取**（新檔 `analysis/memo.py`、`measure.py`、`edge.py`、`web/analysis_measure.py`）：單次 `measure` 工作內以 `shared()`／`@once` 共用已登記陣列的 `validate`/`levels`/`edges`；10M 點 8 項 `1.095→0.149s`（約 7.36×，峰值記憶體不增）。
+4. **量測前處理共用快取**（新檔 `analysis/memo.py`、`measure.py`、`edge.py`、`web/analysis_measure.py`）：單次 `measure` 工作內以 `shared()`／`@once` 共用已登記陣列的 `validate`/`levels`/`edges`；10M 點 8 項 `1.095→0.149s`（約 7.36×；單通道峰值記憶體不增，多通道峰值記憶體已於下方 2026-12-28 雙審查修復 W2-G 以邊緣 LRU 上限 2 組壓回 ~98%）。
 5. **FFT 重繪零陣列配置**（`fftpane.js`；金字塔建置僅 2 ms、解碼 bit 僅 0.016 ms 經實測不做）：4 條疊圖重繪 `3.6→0.09 ms`。
-6. **濾波快速 FFT 長度＋CI 全自檢與權限收緊**（`analysis/filter.py`、`web/server_http_check.py`、`web/i3c_quality.py`、`.github/workflows/build.yml`）：右側補邊值至 2/3/5 平滑數（10M 質數長度低通 `1.61→0.26s`、高通 `1.55→0.17s`，對長補值參考解比舊版更準，容許新舊差低通 ≤2e-3、高通 ≤1e-2 峰峰值）；`server_http_check` 容許關線 `BrokenPipeError`；`i3c_quality` Windows 略過 Unix `resource` RSS 讀數；CI 預設權限改唯讀、push `main`／PR 跑 Windows 全部 113 項自檢、macOS 保留打包前自檢（Run #52321411133 全綠）。
+6. **濾波快速 FFT 長度＋CI 全自檢與權限收緊**（`analysis/filter.py`、`web/server_http_check.py`、`web/i3c_quality.py`、`.github/workflows/build.yml`）：右側補邊值至同奇偶 2/3/5 平滑數（詳見下方雙審查修復 W1-A 改寫門檻與 W2-H CI 獨立 release job）。
 
-**下一步**：將 Top 6 併回 `main`（及決定是否 push `origin/main` 與清理暫存 worktree）；P1 #4/#8 待安排 InfiniiVision 與 Infiniium 上機覆驗；若要同步改 `contracts.py:224` 文件需先取得授權。
+## 接手點（2026-12-28 晚）：雙模型深度審查與並行修復（Codex Astra × Claude Code Opus High）
+
+**現況**：基準 HEAD `996014d`（已與 `main`／`origin/main` 同步），經 Codex `gpt-6.3-astra` 與 Claude Code `opus` (`high`) 獨立唯讀審查，無 P0、確認 3 項 P1 與 8 項 P2／多項 P3。由 Claude `opus` (`high`) 規劃為 Wave 0 ＋ Wave 1（4 組）＋ Wave 2（4 組），共 8 組零檔案重疊並行實作（Codex 與 Claude 各半），並由 Claude `opus` (`high`) 與 Gemini Neon (`high`) 異廠交叉審查全數一次通過並零衝突併入 `vboys60-dev/scope-gui`。
+- **Wave 0**（`ed026ac`）：`RULES.md` 登記授權；`ui/tab_screenshot.py` 自檢隔離 `config.CONFIG_PATH`（已查明 `~/.scope_tool.json` 被寫成 `selfcheck` 之根因，本機使用者設定請自行改回）。
+- **Wave 1**（`9f1abd2`～`f16682f`）：
+  - **W1-A 濾波（P1-1）**：`analysis/filter.py` 改為同奇偶 2/3/5 平滑補長，近 Nyquist 高通 Astra 案例差值由 42.98% 降至 7.89% 且對奇偶參考解皆不劣於舊版，10M 點高通 0.245s；門檻已依 `RULES.md` 更新。
+  - **W1-B 儲存（P1-3＋3×P2）**：`storage/writer.py` 將 h5py `RuntimeError` 轉 `OSError` 恢復暫存目錄救援、`_atomic` 改同目錄獨占隨機暫存＋獨立雙路清理；`storage/reader.py` `read_file_info` 補改 `path.open("rb")`、三格式出口統一通道去重；`csv_export.py` 改 `csv.writer`；搬出 `reader_check.py`／`writer_check.py`。
+  - **W1-C 量測匯出（P1-2）**：`measure.js`／`results.js` RPC 失敗合成列不帶舊 `lastRev` 並鎖匯出（仍顯示失敗原因）、`analysis_export.py` 逐列核對通道/名稱/`ok`/`revision`、`report.js` 區分量測失敗與計算中、`e2e_check.py` 同步。
+  - **W1-D 解碼器（2×P2＋2×P3）**：`can_decode.py` 未知位元中止推進越過顯性段（消除 10 萬重複框）；`i3c_hdr.py` 二次截斷同步裁切 `addresses`；`i3c_events.py` 修正 SCL 低電位起點重同步與樣式尾端 Sr。
+- **Wave 2**（`a71bfc6`～`455e731`）：
+  - **W2-E 儀器與服務**：`instruments/base.py` `_timeout()` 例外包裝與不遮蓋主例外、`api.py` `connect` timeout 失敗關資源（維持 326 行）、`base.py`/`infiniium.py` 空字串/非數字轉 `ScopeError`、`jobs.py` `close()` 逾時 `shutdown(wait=False)`、`server.py` 先驗路徑/token/方法再讀 body 並回 408/413。
+  - **W2-F 前端傳輸**：`bridge.js` 去重表分離在途與已完成項、多等待者共用結果；`tab_capture.js`／`tab_screenshot.js` 依 `scope_tool_recovered` 提示原資料夾失敗改存暫存目錄。
+  - **W2-G 量測記憶體與 S2P**：`memo.py`／`edge.py`／`analysis_measure.py` 邊緣快取限制最近 2 組 LRU，4×10M 峰值比由 139.5% 降至 ~98%（單通道 8 項加速維持 7.5×）；`touchstone.py` 註解容錯非 UTF-8（`errors="replace"`）。
+  - **W2-H CI 發布**：`.github/workflows/build.yml` 兩平台改唯讀建置上傳 artifact，拆出獨立 `release` job 獨有 `contents: write`；全部 14 處 `uses:` 鎖定 40 字元 SHA；成品檢查補 `pyvisa_py`、`zeroconf`。
+- **驗收**：本機隔離全套 113 項離線自檢 0 失敗（54 秒）；GitHub Actions 測試分支 `ci-test/dual-review-fixes` 已觸發試跑（Run #52336429834）。
+
+**下一步**：確認 CI Run #52336429834 全綠後併回 `main` 並決定是否打 tag 發布；P1 #4／#8 與 W2-E 儀器路徑待安排 InfiniiVision 與 Infiniium 上機覆驗；若要同步改 `contracts.py:224` 文件需先取得授權。
