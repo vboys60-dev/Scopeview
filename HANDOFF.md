@@ -359,17 +359,17 @@
 
 ## 接手點（2026-12-28）：三方跨模型深度審查（Gemini Neon High × Codex Sol High × Claude Code Opus High）
 
-**現況**：基準 HEAD `e3ea600`，全程唯讀審查並完成兩輪跨模型實測覆核，**尚未改程式、未 commit**。三方一致判定**無 P0**；確認 8 項 P1 Bug、10 項 P2 Bug 與 6 項高 ROI 優化，以及 4 項排除／設計定案。
+**現況**：基準 HEAD `e3ea600`，三方一致判定**無 P0**；確認 8 項 P1 Bug、10 項 P2 Bug 與 6 項高 ROI 優化，以及 4 項排除／設計定案。**P1 #1–#8 已於 2026-12-28 全部完成並合併至 `vboys60-dev/scope-gui`**（4 張並行工作單：A/B/C 由 Codex `gpt-6.1-sol` medium 編碼、D 由 Claude `sonnet` high 編碼；A–D 全數由 Claude `opus` high 審查 PASS；Python 全套自檢、`--mutations`、`e2e_check`、`selfcheck_node.js`、`browser_check` 全過）。
 
-**三方共識 P1 必修 Bug（依優先序）**
-1. **CSV 匯出精度不足致重開無法做 FFT／濾波**（`storage/csv_export.py:17-28`, `analysis/measure.py:54-60`）：保護位僅 `+2`，`H5參考波形` 13 檔首通道匯出 CSV 重開後全數被 `uniform_dt()` 拒絕。修法：提高輸出精度（`+5` 或最短可往返浮點格式）；舊 CSV 相容採匯入端可選等距線檢查，不放寬通用 `uniform_dt()`。
-2. **I3C Pattern 結尾吞掉下一筆交易 START**（`web/i3c_events.py:53-73`）：Target Reset／HDR Exit 後的 `while lines[j] == 1` 未於遇到 STOP（`vals[j] == 1`）時 `break`，實測後續整筆 `private_write` 靜默消失且狀態 `ok`。修法：遇第一個 STOP 即記錄並 `break`。
-3. **De-embed 在支撐檢查前配置巨量 FFT（OOM）**（`analysis/deembed.py:89-117`）：`nfft` 無上限，實測觸發 `2^36–2^37` 點配置。修法：配置前先驗延遲與 `MAX_NFFT`／記憶體預算。
-4. **InfiniiVision Single 等待觸發時 `screenshot()` 卡死逾時**（`instruments/infiniivision.py:103-113`）：前置 `INKSaver`/`MESSage:CLEar` 用會等 `*OPC?` 的 `_write()`。修法：改 `_write_nowait()`，逾時後 clear（需真機覆驗）。
-5. **USB PD：EOP 後 CC 釋放誤判 `sampler` 錯 ＋ Unchunked Extended 長度算錯**（`web/usbpd_decode.py:41-62,85-102,126-127`）：EOP 後釋放邊沿污染合法封包；Extended Message 應讀 2-byte Extended Header `Data Size`；並補濾 `e.time <= end` 及套用使用者 `bitrate`。
-6. **eSPI 遇 CLK 缺樣（NaN）接續組字位元錯位**（`web/espi_decode.py:35-79`）：未處理 `clk.unknown`／`cs.resync`／`value == -1`。修法：比照 `spi_decode.py` 切斷並標 `truncated`。
-7. **H5 `XReference` 遺失與無 `preamble` 檔寫出讀不回**（`storage/writer.py:154-174`, `storage/reader.py:132-142`）：現況因 Keysight `XREFERENCE=0` 且 Infiniium 走 `native_file` 屬潛伏缺陷，修法小：`XOrg` 併入 `-x_reference*x_increment`、無 preamble 寫時間軸、`YReference` 改 `.get(..., 0.0)`。
-8. **Infiniium 舊錯誤佇列阻斷後續操作 ＋ `channels()` 漏包 `*CLS` 例外**（`instruments/infiniium.py:39-71`, `instruments/base.py:172-186`）：開頭先 `*CLS`、失敗後再查佇列；`channels()` 改 `_write_nowait("*CLS")`。
+**三方共識 P1 必修 Bug（#1–#8 已全部修復）**
+1. **CSV 匯出精度不足致重開無法做 FFT／濾波**（`storage/csv_export.py`）：時間欄改用 `guard=5`（電壓欄維持 `guard=2`）；12 檔實機 H5 匯出重開全數通過 `uniform_dt()`；舊 CSV 本次不做相容。
+2. **I3C Pattern 結尾吞掉下一筆交易 START**（`web/i3c_events.py`）：tail 遇第一個 STOP（`v==1`）即記錄並 `break`；實機 `i3cdemo.h5` 順帶多解出 3 筆 `ENTHDR1/2` 且 `ENEC` 完整解為 `ccc_direct`。
+3. **De-embed 在支撐檢查前配置巨量 FFT（OOM）**（`analysis/deembed.py`）：配置前先驗 `delay_samples > len(v)`（「記錄太短」）與 `MAX_NFFT = 2^26`（約 1,670 萬點，峰值 ~5.5 GB）。
+4. **InfiniiVision Single 等待觸發時 `screenshot()` 卡死逾時**（`instruments/infiniivision.py`、`infiniivision_check.py`）：`INKSaver`／`MESSage:CLEar` 改 `_write_nowait()`（硬規則 8 例外）；自檢搬出降回 205 行；**待真機驗證**（含等待觸發時 `:DISPlay:DATA?` 是否回應）。
+5. **USB PD：EOP 後 CC 釋放誤判 `sampler` 錯 ＋ Unchunked Extended 長度算錯**（`web/usbpd_decode.py`）：EOP／Reset 後不報 `sampler`、`t1` 收在 EOP；僅 Unchunked（bit15=0）套用 `Data Size`（Chunked 維持 `4×物件數`）；補濾 `e.time <= end` 與套用使用者 `bitrate`。
+6. **eSPI 遇 CLK 缺樣（NaN）接續組字位元錯位**（`web/espi_decode.py`）：CS `resync`/`value<0` 與 CLK 缺樣處切斷並標 `truncated`；`lost` 預先移至交易迴圈外計算（維持效能）。
+7. **H5 `XReference` 遺失與無 `preamble` 檔寫出讀不回**（`storage/writer.py`、`reader.py`）：`XOrg` 併入 `-x_reference*x_increment`、無 preamble 且點數 >1 時寫出 `NumPoints/XInc/XOrg`、`YReference` 改 `.get(..., 0.0)`。
+8. **Infiniium 舊錯誤佇列阻斷後續操作 ＋ `channels()` 漏包 `*CLS` 例外**（`instruments/infiniium.py`、`infiniium_check.py`、`base.py`）：截圖與擷取開頭先 `_write_nowait("*CLS")`、失敗後再查佇列（含 Error 273 → `RemoteDesktopError`）；`channels()` 尾段改 `_write_nowait("*CLS")`；自檢搬出降回 197 行；**待真機驗證**。
 
 **P2 邊界／一致性 Bug 摘要**
 - `web/analysis_api.py:153-208`、`analysis_fft.py:46-66`：`remove_channel` 與 FFT 拋 `ScopeError` 未清舊 `_spec`/`_snap`/`_dec`；`math()`/`deembed()` 提交未驗來源物件身分。
@@ -392,4 +392,4 @@
 5. `web/analysis_api.py:213-230`、`fftpane.js:90-99`、`decode_band.js:22-47`：金字塔移出鎖外建置、FFT 重繪零陣列配置、解碼 bit 改二分搜尋。
 6. `analysis/filter.py:32-35`、`.github/workflows/build.yml`：濾波補齊高效 FFT 長度；CI 補 push/PR 觸發並納入 `analysis/*` 與全協定自檢。
 
-**下一步**：待使用者指定要修的批次（建議先修 P1 #1–#8 並補回歸自檢；若要同步改 `contracts.py:224` 文件需先取得授權）。
+**下一步**：待使用者指定後續批次（P2 Bug、Top 6 優化、或將 `vboys60-dev/scope-gui` 併回 `main`；#4/#8 待安排 InfiniiVision 與 Infiniium 上機覆驗；若要同步改 `contracts.py:224` 文件需先取得授權）。
