@@ -55,6 +55,20 @@ near(freqWindow({ f_min: 0, f_max: 1000, df: 10 }, null, true).f0, 10);
 assert.deepEqual(freqWindow({ f_min: 0, f_max: 1000 }, { f0: 5, f1: 50 }, false), { f0: 5, f1: 50 });
 const [lo, hi] = yRange({ n: 2, lo: Float32Array.of(-100, NaN), hi: Float32Array.of(-20, NaN) }); assert.ok(lo < -100 && hi > -20);
 assert.deepEqual(yRange({ n: 0, lo: [], hi: [] }), [0, 1]);
+// 重繪 Y 範圍：多條疊圖單一迴圈掃描，須與原「先篩視窗、串接、再求界」完全一致（含 NaN、長度不一）。
+{
+  const before = (envs, v) => {
+    const keep = envs.flatMap(e => Array.from({ length: e.n }, (_, i) => i).filter(i => e.x[i] >= v.f0 && e.x[i] <= v.f1).map(i => [e.lo[i], e.hi[i]]));
+    return envs.length ? yRange({ n: keep.length, lo: keep.map(k => k[0]), hi: keep.map(k => k[1]) }) : [0, 1];
+  };
+  const mk = (x, lo, hi) => ({ n: x.length, x: Float64Array.from(x), lo: Float32Array.from(lo), hi: Float32Array.from(hi) });
+  const main = mk([0, 10, 20, 30], [-90, NaN, -70, -200], [-10, NaN, -30, 99]);
+  const overlays = [mk([10, 20], [-120.5, NaN], [NaN, -5.25]), mk([5], [NaN], [NaN]), mk([0, 15, 40], [-300, -80, -400], [50, -1, 80]), mk([], [], [])];
+  const sets = [[], [main], [main, ...overlays], overlays, [mk([10, NaN], [NaN, 1], [NaN, 2])], [mk([10], [3], [3])]];
+  for (const envs of sets) for (const v of [{ f0: 5, f1: 25 }, { f0: 0, f1: 40 }, { f0: 100, f1: 200 }])
+    assert.deepEqual(yRange(envs, v), before(envs, v));
+  assert.deepEqual(yRange([main, ...overlays], { f0: 5, f1: 25 }), yRange({ n: 1, lo: [-120.5], hi: [-1] }));
+}
 // P3 四欄逐列正常／碰邊；視窗夾限與極少頻格。
 const bounds = { nyq: 100, minSpan: 10 }, v = { f0: 20, f1: 60 };
 for (const [edit, expected] of [

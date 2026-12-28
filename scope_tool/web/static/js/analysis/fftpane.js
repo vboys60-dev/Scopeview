@@ -44,11 +44,12 @@ export function freqWindow(res, view, log) {
   if (log) f0 = Math.max(f0, res.df > 0 ? res.df : f1 / 1e6);
   return { f0, f1: Math.max(f1, f0 * 1.0001 + 1e-12) };
 }
-/** Y 範圍：只看有限值，加 5% 邊界；無資料回 [0,1]。 */
-export function yRange(env) {
+/** Y 範圍（單一或多條包絡；給 view 時只看視窗內頻點）：忽略 NaN，加 5% 邊界；無資料回 [0,1]。 */
+export function yRange(envs, view) {
   let lo = Infinity, hi = -Infinity;
-  for (let i = 0; i < env.n; i++) {
-    const a = env.lo[i], b = env.hi[i];
+  for (const e of [].concat(envs)) for (let i = 0; i < e.n; i++) {
+    if (view && !(e.x[i] >= view.f0 && e.x[i] <= view.f1)) continue;
+    const a = e.lo[i], b = e.hi[i];
     if (a < lo) lo = a;
     if (b > hi) hi = b;
   }
@@ -92,12 +93,8 @@ export function mount(el, ctx) {
     const col = plotColors(), r = res();
     g.fillStyle = col.bg; g.fillRect(0, 0, w, h);
     if (!r) { g.fillStyle = col.text; g.font = "12px sans-serif"; g.fillText("尚無頻譜（開啟 FFT 後顯示）", rect.l + 8, rect.t + 18); return; }
-    const shown = overlay.visible(r.unit), fw0 = win();
-    const visibleEnv = e => { const indices = Array.from({ length: e.n }, (_, i) => i).filter(i => e.x[i] >= fw0.f0 && e.x[i] <= fw0.f1); return { n: indices.length, lo: indices.map(i => e.lo[i]), hi: indices.map(i => e.hi[i]) }; };
-    const envelopes = [env, ...shown.map(item => log() ? item.log : item.lin)].filter(Boolean).map(visibleEnv);
-    if (envelopes.length) yr = yRange({ n: envelopes.reduce((n, e) => n + e.n, 0),
-      lo: envelopes.flatMap(e => Array.from(e.lo)), hi: envelopes.flatMap(e => Array.from(e.hi)) });
-    else yr = [0, 1];
+    const shown = overlay.visible(r.unit);
+    yr = yRange([env, ...shown.map(item => log() ? item.log : item.lin)].filter(Boolean), win());
     const unit = r.unit, yt = niceTicks(yr[0], yr[1], 6);
     g.font = "12px sans-serif"; // 左邊界隨 Y 刻度文字寬度加寬（Vrms 等長單位不被裁切）
     const l = Math.max(MARGIN.l, Math.ceil(Math.max(...yt.map((v) => g.measureText(tickLabel(v, unit)).width))) + 10);

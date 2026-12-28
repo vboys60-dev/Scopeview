@@ -36,18 +36,30 @@ function hookWindow(hooks) {
 export function createMeasure({ store, bridge, appState }, { delay = 150, onError = () => {} } = {}) {
   const dual = name => (appState?.catalog?.measurements ?? []).some(m => m.name === name && m.sources === 2);
   let token = 0, timer = null, nextId = 1, lastRev = 0;
+  // 最多 1 件在途；在途期間只記待送旗標，完成（成功或失敗）後以最新狀態送下一件。
+  let busy = false, queued = false;
   const ctl = {};
   const setEntries = (list) => store.set({ measurements: list }, "program");
 
   function schedule() {
     token++;
     clearTimeout(timer);
+    queued = false; // 本次變更由下面的防抖送出（或清單已空不送）
     const list = store.get().measurements;
     if (!list.length) return;
     setEntries(list.map((e) => ({ ...e, result: null }))); // 先顯示「…」，舊值不留
     timer = setTimeout(run, delay);
   }
   async function run() {
+    if (busy) { queued = true; return; }
+    busy = true;
+    try { await send(); }
+    finally {
+      busy = false;
+      if (queued) { queued = false; await run(); }
+    }
+  }
+  async function send() {
     const my = token, st = store.get(), gen = st.file?.gen, list = st.measurements;
     if (!list.length || !st.file) return;
     // 刪除來源也送入同一批，讓後端快照與畫面保留相同列數。
@@ -90,12 +102,12 @@ export function createMeasure({ store, bridge, appState }, { delay = 150, onErro
     else if (st.measurements.some(e => e.track)) setEntries(st.measurements.map(({ track, ...e }) => e));
   });
   function remove(id) { store.set({ measurements: store.get().measurements.filter((e) => e.id !== id) }, "program"); schedule(); }
-  function clear() { store.set({ measurements: [] }, "program"); token++; }
+  function clear() { token++; clearTimeout(timer); queued = false; store.set({ measurements: [] }, "program"); }
 
   let lastSig = "";
   const sigOf = (st) => JSON.stringify([st.dataRev, rangeOf(st), dxOf(st.channels), st.threshold, st.channels.map((c) => c.name)]);
   store.on(["file", "dataRev", "channels", "threshold", "rangeMode", "cursors"], (st, keys) => {
-    if (keys.includes("file")) { if (st.measurements.length) clear(); lastSig = sigOf(st); return; }
+    if (keys.includes("file")) { queued = false; if (st.measurements.length) clear(); lastSig = sigOf(st); return; }
     const s = sigOf(st);
     if (s === lastSig) return; // 只有會影響結果的才重算
     lastSig = s;
