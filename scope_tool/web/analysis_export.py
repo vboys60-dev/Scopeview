@@ -52,6 +52,10 @@ class ExportMixin:
                 raise StaleError("量測結果已過期，請重新量測")
         if len(rows or []) != len(snap["results"]):
             raise StaleError("量測列與快照不符，請重新量測")
+        keys = ("channel", "channel2", "name", "ok", "revision")  # 逐列核對身分與狀態，擋下前端自產或舊的列
+        if any(not isinstance(row, dict) or any(row.get(k) != r.get(k) for k in keys)
+               for row, r in zip(rows or [], snap["results"])):
+            raise StaleError("量測列與快照不符，請重新量測")
         out_dir = Path(directory).expanduser() if directory else (path.parent if path else None)
         if out_dir is None:
             raise ScopeError("沒有來源檔資料夾，請指定輸出資料夾")

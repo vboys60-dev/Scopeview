@@ -166,12 +166,12 @@ def main() -> None:
         csvp = job_ok("export_csv", range=[t0, t1], max_points=1000, directory=str(tmp))
         assert Path(csvp["path"]).exists() and Path(csvp["path"]).suffix == ".csv"
         mm = job_ok("measure", entries=ent, range=None, dx={}, threshold="10/50/90 %")
-        exm = ok("export_measurements", rows=[{}] * 2, gen=mm["gen"], revision=mm["revision"], directory=str(tmp))
+        exm = ok("export_measurements", rows=mm["results"], gen=mm["gen"], revision=mm["revision"], directory=str(tmp))
         assert Path(exm["path"]).exists() and "Measure" in Path(exm["path"]).read_text("utf-8-sig")
         rep = ok("export_report", html="<!doctype html><p>報告 ✓</p>", directory=None)
         assert Path(rep["path"]).parent == Path(cap["path"]).parent and Path(rep["path"]).read_text("utf-8").endswith("報告 ✓</p>")
         assert rpc("export_report", html=None, directory=str(tmp))["error"]["code"] == "BAD_REQUEST"
-        assert rpc("export_measurements", rows=[{}] * 2, gen=mm["gen"], revision=mm["revision"] - 1,
+        assert rpc("export_measurements", rows=mm["results"], gen=mm["gen"], revision=mm["revision"] - 1,
                    directory=str(tmp))["error"]["code"] == "STALE"
         # 12 BUSY 並行：慢截圖進行中再送 capture_info
         class Slow(type(api._drv)):
@@ -200,7 +200,7 @@ def main() -> None:
         assert fi2["gen"] == gen + 1
         assert wave("CHAN1", t0, t1, 10, gen)[0] == 409
         assert wave("CHAN1", t0, t1, 10, fi2["gen"])[0] == 200
-        assert rpc("export_measurements", rows=[{}] * 2, gen=mm["gen"], revision=mm["revision"],
+        assert rpc("export_measurements", rows=mm["results"], gen=mm["gen"], revision=mm["revision"],
                    directory=str(tmp))["error"]["code"] == "STALE"
         assert rpc("fft_track_rf", spectrum_id=sid, x=1e6, direction=0, level=0)["error"]["code"] == "STALE"
         # 15 NaN → null（CSV 含 nan）
