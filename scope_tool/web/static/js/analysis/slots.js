@@ -184,9 +184,9 @@ export async function alignSlot({ store, bridge, ui }, name) {
     const row = r.results?.[0], delta = row?.stats?.current;
     if (signature(store.get()) !== sig || r.gen !== st.file.gen) throw new Error('資料或量測設定已變更，請重新對齊');
     if (!row?.ok || !Number.isFinite(delta)) throw new Error(row?.reason || '量測沒有有效結果');
-    if (delta === 0) { store.command('measure.refresh'); return; }
     const channels = store.get().channels.filter(c => slot.channels.includes(c.name))
       .map(c => ({ name: c.name, time_offset: (c.time_offset ?? 0) - delta }));
+    if (channels.every(c => c.time_offset === dxOf(st.channels)[c.name])) { store.command('measure.refresh'); return; }
     store.command('view.historyGroup', { key: 'align', continuous: true });
     try { store.command('view.zoomRect', { channels }); } finally { store.command('view.historyGroup', { end: true }); }
   } catch (e) { ui.toast(`無法對齊：${e?.message || e?.reason || '量測失敗'}`); store.command('measure.refresh'); }

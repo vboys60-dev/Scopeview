@@ -231,6 +231,7 @@ assert.equal(slotPatch({ ...st, decodeResult }, 'Mem1', null, colors, scales).de
   assert.deepEqual(store.get().channels.map(c => c.time_offset), [0, .1, .2]); assert.match(messages.at(-1), /EDGE_NOT_FOUND/);
   assert.equal(refreshed, 1, '失敗要重測');
   row = { ok: true, stats: { current: 0 } }; await alignSlot(ctx, 'Mem1.CHAN1'); assert.equal(refreshed, 2, 'delta=0 要重測');
+  row = { ok: true, stats: { current: 1e-20 } }; await alignSlot(ctx, 'Mem1.CHAN1'); assert.equal(refreshed, 3, '浮點吸收的 delta 要重測');
 }
 // measure.refresh 指令實際觸發重測。
 {
