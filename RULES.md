@@ -237,6 +237,6 @@ GitHub 封裝（2026-11-14，使用者「在 github 上封裝 windows 執行檔�
 - 解凍並授權：`storage/reader.py`；`analysis/{measure,edge,filter}.py`；登記新檔 `analysis/memo.py`（T7，單次工作內共用前處理）。
 - L1b `web/{spi_decode,espi_decode,spi_check,espi_check,analysis_measure,analysis_dual_check}.py`；L4 `fftpane.js`；L5 `measure.js`、`fft_runner.js`；L8 `measure_more_check.mjs`、`l4_check.mjs`、`web/server_http_check.py`（僅容許關線例外）。
 - `.github/workflows/build.yml`：新增 `check` 工作、push `main`／PR 觸發、預設權限唯讀，並授權推測試分支到 GitHub 試跑 CI。
-- H5 讀入的時間軸為共用唯讀陣列，任何模組不得原地修改。濾波補值長度改變，輸出容許微小差異（低通 ≤1.5e-4、高通 ≤2.5e-3 峰峰值，截止頻率接近 Nyquist 時）。
+- H5 讀入的時間軸為共用唯讀陣列，任何模組不得原地修改。濾波補值長度改變，輸出容許微小差異（低通 ≤2e-3、高通 ≤1e-2 峰峰值，對加長補值參考解誤差低於舊版）。
 - 不做：金字塔移出鎖外、解碼 bit 二分搜尋、`jobs.py` 合併（#3 改由前端限制單一在途工作）。
 - 文件 `HANDOFF.md`（含第 278 行過期行數）、`docs/驗證.md`。非 vendor 檔 ≤300 行，不新增 store 鍵與 command。
